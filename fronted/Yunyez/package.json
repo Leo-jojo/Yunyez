@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:local": "vite",
+    "dev:mock": "vite --mode mock",
     "build": "vite build",
     "preview": "vite preview"
   },
@@ -12,6 +14,7 @@
     "@element-plus/icons-vue": "^2.3.2",
     "axios": "^1.13.2",
     "dayjs": "^1.11.20",
+    "echarts": "^6.1.0",
     "element-plus": "^2.12.0",
     "jsencrypt": "^3.5.4",
     "pinia": "^3.0.4",
@@ -25,6 +28,6 @@
     "unplugin-auto-import": "^20.3.0",
     "unplugin-vue-components": "^30.0.0",
     "vite": "^7.2.4",
-    "vite-plugin-mock": "^3.0.2"
+    "vite-plugin-imagemin": "^0.6.1"
   }
 }

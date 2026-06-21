@@ -1,6 +1,6 @@
 // api/auth.js
 import request from '@/utils/request'
-import service from "@/mock/requestMock"
+
 /**
  * 登录 - 使用 HttpOnly Cookie
  * @param {Object} data - { username, password, rememberMe }
@@ -10,17 +10,16 @@ export function login(data) {
   return request({
     url: '/login',
     method: 'post',
-    data: data,                    
+    data: data,
   })
 }
 
-
 export function getUserInfo(id) {
-  return service.get('/auth/info/', { params: { id } })
+  return request.get('/auth/info/', { params: { id } })
 }
 
 export function getUserMenusByRoleId(id) {
-  return service.get('/auth/menus/', { params: { id } })
+  return request.get('/auth/menus/', { params: { id } })
 }
 
 

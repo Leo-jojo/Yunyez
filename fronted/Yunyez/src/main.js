@@ -1,7 +1,10 @@
 import { createApp } from 'vue'
 import './style.css'
+import './styles/theme.scss'
 import App from './App.vue'
-import  '../font_5088216_0mvq8ei02qgj/iconfont.css'
+import '../font_5088216_3b5m3hlg6kf/iconfont.css'
+import '../font_color/iconfont.css'
+import '../font_color/iconfont.js'
 import router from './router'
 // 1. 导入Pinia
 import { createPinia } from 'pinia'

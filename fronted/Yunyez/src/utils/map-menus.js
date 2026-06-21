@@ -6,14 +6,15 @@ import { lo } from 'element-plus/es/locales.mjs';
  * 加载本地路由
  * @returns 所有本地路由数组
  */
-function loadLocalRoutes(){
-    const localRoutes=[];
-const files = import.meta.glob('@/router/main/**/*.js', { eager: true }); 
-   for(const key in files) {
-        localRoutes.push(files[key].default);
+function loadLocalRoutes() {
+  const localRoutes = [];
+  const files = import.meta.glob('@/router/main/**/*.js', { eager: true });
+  for (const key in files) {
+    localRoutes.push(files[key].default);
 
-    }
-    return localRoutes;
+  }
+  return localRoutes;
+
 }
 
 export let firstMenu = null;
@@ -21,14 +22,14 @@ export let firstMenu = null;
 export const mapMenusToRoutes = (userMenus) => {
   const localRoutes = loadLocalRoutes();   // 加载本地定义的所有路由（如 /main/product/list）
   const routes = [];                        // 最终要添加的动态路由数组
-  for(const menu of userMenus) {
+  for (const menu of userMenus) {
     const route = localRoutes.find((item) => item.path === menu.url)
-    if(route){
+    if (route) {
       routes.push(route);
     }
-     if (!firstMenu && route) {
-        firstMenu = menu
-      }
+    if (!firstMenu && route) {
+      firstMenu = menu
+    }
   }
 
   return routes;
@@ -58,17 +59,17 @@ export function mapPathToMenu(path, userMenus) {
  */
 
 export const mapMenuListToIds = (menuList) => {
-  
-    const ids = [];
+
+  const ids = [];
   //递归遍历
   function traverse(menu) {
-   for(const item of menu) {
-    if(item.children) {
-      traverse(item.children);
-    }else{
+    for (const item of menu) {
+      if (item.children) {
+        traverse(item.children);
+      } else {
         ids.push(item.id);
+      }
     }
-   }
   }
   traverse(menuList);
   return ids;
@@ -81,20 +82,20 @@ export const mapMenuListToIds = (menuList) => {
  * @param {*} buttonList 按钮列表
  * @returns 按钮权限映射对象
  */
-export const  mapMenuToPermissions = (buttonList) => {
-    const permissions = [];
-    //递归遍历按钮列表，将所有子按钮的id添加到对象中
-    function  recurseGetPermission(button) {
-       for(const item of button) {
-        if(item.type===3) {// type === 3 表示按钮权限,选出类型为“按钮权限”的节点
-            permissions.push(item.permission);
-        }else{
-            recurseGetPermission(item.children?? []);
-        }
-       }
+export const mapMenuToPermissions = (buttonList) => {
+  const permissions = [];
+  //递归遍历按钮列表，将所有子按钮的id添加到对象中
+  function recurseGetPermission(button) {
+    for (const item of button) {
+      if (item.type === 3) {// type === 3 表示按钮权限,选出类型为“按钮权限”的节点
+        permissions.push(item.permission);
+      } else {
+        recurseGetPermission(item.children ?? []);
+      }
     }
-    recurseGetPermission(buttonList);
-    return permissions;
+  }
+  recurseGetPermission(buttonList);
+  return permissions;
 }
 
 

@@ -1,0 +1,16 @@
+{
+  "id": "5195580",
+  "name": "yunyez彩色图标",
+  "font_family": "iconfont",
+  "css_prefix_text": "icon-",
+  "description": "",
+  "glyphs": [
+    {
+      "icon_id": "43415640",
+      "name": "暹罗猫",
+      "font_class": "xianluomao",
+      "unicode": "e64d",
+      "unicode_decimal": 58957
+    }
+  ]
+}

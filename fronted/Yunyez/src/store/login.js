@@ -20,12 +20,12 @@ export const useLoginStore = defineStore('login', {
         localStorage.setItem('menuData', JSON.stringify(menuData.data.data))
         localStorage.setItem('userInfo', JSON.stringify(userInfo.data))
         this.permissions = mapMenuToPermissions(menuData.data.data)
-        
-        
+
+
         //动态添加路由，页面刷新之后会丢失，只会执行router里面的内容
         const routes = mapMenusToRoutes(menuData.data.data)
-        
-        routes.forEach(route => router.addRoute('main', route))
+
+        routes.forEach(route => router.addRoute('Main', route))
 
 
         router.push(firstMenu.url)
@@ -65,7 +65,7 @@ export const useLoginStore = defineStore('login', {
         //动态添加路由实时挂到 name 为 main 的菜单下”
         const routes = mapMenusToRoutes(this.menuData)
         routes.forEach((route) =>
-          router.addRoute('main', route)
+          router.addRoute('Main', route)
         )
       }
     }

@@ -16,17 +16,17 @@ const router = createRouter({
     },
     {
       path: '/main',
-      name: 'main',
+      name: 'Main',
       component: () => import('../views/main/main.vue'),
-      children:[
+      children: [
         {
-          path: 'personpage',
-          component: () => import('@/views/main/personpage/index.vue'),
+          path: 'personPage',
+          component: () => import('@/views/main/PersonPage/index.vue'),
           meta: { title: '个人中心' }
         }
       ]
     }
-   
+
   ]
 })
 

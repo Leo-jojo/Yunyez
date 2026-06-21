@@ -8,7 +8,9 @@
       <!-- 头部 -->
       <div class="login-header">
         <div class="logo-wrap">
-          <i class="iconfont icon-xianluomao" />
+          <svg class="icon" aria-hidden="true" :style="{ fontSize: '40px' }">
+            <use xlink:href="#icon-xianluomao"></use>
+          </svg>
         </div>
         <h1 class="main-title">云也子AI机器人</h1>
         <p class="sub-title">后台管理系统</p>
@@ -59,154 +61,159 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
-import { useLoginStore } from '@/store/login'
-import { User, Lock } from '@element-plus/icons-vue'
+import { ref, onMounted, onUnmounted } from "vue";
+import { useLoginStore } from "@/store/login";
+import { User, Lock } from "@element-plus/icons-vue";
 
-const loginFormRef = ref()
-const particleCanvas = ref(null)
+const loginFormRef = ref();
+const particleCanvas = ref(null);
 
 const loginForm = ref({
-  username: '',
-  password: '',
-  remember: false
-})
+  username: "",
+  password: "",
+  remember: false,
+});
 
-const loginStore = useLoginStore()
+const loginStore = useLoginStore();
 
 const loginRules = ref({
   username: [
-    { required: true, message: '请输入用户名', trigger: 'blur' },
-    { min: 3, max: 20, message: '用户名长度在 3 到 20 个字符', trigger: 'blur' }
+    { required: true, message: "请输入用户名", trigger: "blur" },
+    {
+      min: 3,
+      max: 20,
+      message: "用户名长度在 3 到 20 个字符",
+      trigger: "blur",
+    },
   ],
   password: [
-    { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, message: '密码长度不少于 6 个字符', trigger: 'blur' }
-  ]
-})
+    { required: true, message: "请输入密码", trigger: "blur" },
+    { min: 6, message: "密码长度不少于 6 个字符", trigger: "blur" },
+  ],
+});
 
 // ============ Canvas 粒子系统 ============
-const COUNT = 60
-const CONNECT = 140
-const MOUSE_R = 180
+const COUNT = 60;
+const CONNECT = 140;
+const MOUSE_R = 180;
 
-let pts = []
-let raf = null
-let mx = -999
-let my = -999
+let pts = [];
+let raf = null;
+let mx = -999;
+let my = -999;
 
 class Pt {
   constructor(w, h) {
-    this.x = Math.random() * w
-    this.y = Math.random() * h
-    this.vx = (Math.random() - 0.5) * 0.35
-    this.vy = (Math.random() - 0.5) * 0.35
-    this.r = Math.random() * 1.3 + 0.7
+    this.x = Math.random() * w;
+    this.y = Math.random() * h;
+    this.vx = (Math.random() - 0.5) * 0.35;
+    this.vy = (Math.random() - 0.5) * 0.35;
+    this.r = Math.random() * 1.3 + 0.7;
   }
   step(w, h) {
-    this.x += this.vx
-    this.y += this.vy
-    if (this.x < 0) this.x = w
-    if (this.x > w) this.x = 0
-    if (this.y < 0) this.y = h
-    if (this.y > h) this.y = 0
+    this.x += this.vx;
+    this.y += this.vy;
+    if (this.x < 0) this.x = w;
+    if (this.x > w) this.x = 0;
+    if (this.y < 0) this.y = h;
+    if (this.y > h) this.y = 0;
   }
   render(ctx) {
-    ctx.beginPath()
-    ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(255,255,255,0.5)'
-    ctx.fill()
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,255,255,0.5)";
+    ctx.fill();
   }
 }
 
 function init(w, h) {
-  pts = Array.from({ length: COUNT }, () => new Pt(w, h))
+  pts = Array.from({ length: COUNT }, () => new Pt(w, h));
 }
 
 function draw() {
-  const cvs = particleCanvas.value
-  if (!cvs) return
-  const ctx = cvs.getContext('2d')
-  const w = cvs.width
-  const h = cvs.height
+  const cvs = particleCanvas.value;
+  if (!cvs) return;
+  const ctx = cvs.getContext("2d");
+  const w = cvs.width;
+  const h = cvs.height;
 
-  ctx.clearRect(0, 0, w, h)
+  ctx.clearRect(0, 0, w, h);
 
   for (let i = 0; i < pts.length; i++) {
-    pts[i].step(w, h)
-    pts[i].render(ctx)
+    pts[i].step(w, h);
+    pts[i].render(ctx);
 
     for (let j = i + 1; j < pts.length; j++) {
-      const dx = pts[i].x - pts[j].x
-      const dy = pts[i].y - pts[j].y
-      const d = Math.sqrt(dx * dx + dy * dy)
+      const dx = pts[i].x - pts[j].x;
+      const dy = pts[i].y - pts[j].y;
+      const d = Math.sqrt(dx * dx + dy * dy);
       if (d < CONNECT) {
-        const a = (1 - d / CONNECT) * 0.12
-        ctx.beginPath()
-        ctx.moveTo(pts[i].x, pts[i].y)
-        ctx.lineTo(pts[j].x, pts[j].y)
-        ctx.strokeStyle = `rgba(255,255,255,${a.toFixed(2)})`
-        ctx.lineWidth = 2
-        ctx.stroke()
+        const a = (1 - d / CONNECT) * 0.12;
+        ctx.beginPath();
+        ctx.moveTo(pts[i].x, pts[i].y);
+        ctx.lineTo(pts[j].x, pts[j].y);
+        ctx.strokeStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
       }
     }
 
-    const mdx = mx - pts[i].x
-    const mdy = my - pts[i].y
-    const md = Math.sqrt(mdx * mdx + mdy * mdy)
+    const mdx = mx - pts[i].x;
+    const mdy = my - pts[i].y;
+    const md = Math.sqrt(mdx * mdx + mdy * mdy);
     if (md < MOUSE_R && md > 0) {
-      const a = (1 - md / MOUSE_R) * 0.18
-      ctx.beginPath()
-      ctx.moveTo(pts[i].x, pts[i].y)
-      ctx.lineTo(mx, my)
-      ctx.strokeStyle = `rgba(255,255,255,${a.toFixed(2)})`
-      ctx.lineWidth = 2
-      ctx.stroke()
-      pts[i].x += (mdx / md) * 0.2
-      pts[i].y += (mdy / md) * 0.2
+      const a = (1 - md / MOUSE_R) * 0.18;
+      ctx.beginPath();
+      ctx.moveTo(pts[i].x, pts[i].y);
+      ctx.lineTo(mx, my);
+      ctx.strokeStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      pts[i].x += (mdx / md) * 0.2;
+      pts[i].y += (mdy / md) * 0.2;
     }
   }
 
-  raf = requestAnimationFrame(draw)
+  raf = requestAnimationFrame(draw);
 }
 
 function resize() {
-  const cvs = particleCanvas.value
-  if (!cvs) return
-  cvs.width = window.innerWidth
-  cvs.height = window.innerHeight
-  init(cvs.width, cvs.height)
+  const cvs = particleCanvas.value;
+  if (!cvs) return;
+  cvs.width = window.innerWidth;
+  cvs.height = window.innerHeight;
+  init(cvs.width, cvs.height);
 }
 
 function mousemove(e) {
-  mx = e.clientX
-  my = e.clientY
+  mx = e.clientX;
+  my = e.clientY;
 }
 
 onMounted(() => {
-  resize()
-  raf = requestAnimationFrame(draw)
-  window.addEventListener('resize', resize)
-  window.addEventListener('mousemove', mousemove)
-})
+  resize();
+  raf = requestAnimationFrame(draw);
+  window.addEventListener("resize", resize);
+  window.addEventListener("mousemove", mousemove);
+});
 
 onUnmounted(() => {
-  cancelAnimationFrame(raf)
-  window.removeEventListener('resize', resize)
-  window.removeEventListener('mousemove', mousemove)
-})
+  cancelAnimationFrame(raf);
+  window.removeEventListener("resize", resize);
+  window.removeEventListener("mousemove", mousemove);
+});
 
 // ============ 登录逻辑 ============
 async function submitLogin() {
-  if (!loginFormRef.value) return
+  if (!loginFormRef.value) return;
   try {
-    const valid = await loginFormRef.value.validate()
+    const valid = await loginFormRef.value.validate();
     if (valid) {
       const transportData = ref({
-        transUsername: '',
-        transPassword: ''
-      })
-      loginStore.login(transportData.value)
+        transUsername: "",
+        transPassword: "",
+      });
+      loginStore.login(transportData.value);
     }
   } catch {
     // 校验失败
@@ -224,10 +231,10 @@ async function submitLogin() {
   justify-content: center;
   align-items: center;
   overflow: hidden;
-  font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', sans-serif;
+  font-family: "PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
 
   &::before {
-    content: '';
+    content: "";
     position: absolute;
     inset: 0;
     z-index: 0;
@@ -278,12 +285,12 @@ async function submitLogin() {
   align-items: center;
   justify-content: center;
   margin-bottom: 24px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.12);
   border-radius: 14px;
 
   i {
     font-size: 30px;
-    color: #c8cdd8;
+    color: #ffffff;
   }
 }
 
@@ -342,24 +349,26 @@ async function submitLogin() {
     font-size: 14px;
 
     &::placeholder {
-      color: rgba(255, 255, 255, 0.25);
+      color: rgba(255, 255, 255, 0.45);
     }
   }
 
   .el-input__prefix {
-    color: rgba(255, 255, 255, 0.28);
+    color: rgba(0, 0, 0, 0.35);
     margin-right: 6px;
     transition: color 0.25s ease;
   }
 
   .el-input__wrapper.is-focus .el-input__prefix {
-    color: rgba(200, 205, 220, 0.6);
+    color: var(--accent-500);
   }
 
   .el-input__suffix {
-    color: rgba(255, 255, 255, 0.28);
+    color: rgba(0, 0, 0, 0.35);
     transition: color 0.25s ease;
-    &:hover { color: rgba(200, 205, 220, 0.6); }
+    &:hover {
+      color: var(--accent-500);
+    }
   }
 }
 
