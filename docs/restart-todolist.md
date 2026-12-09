@@ -97,46 +97,46 @@
 
 ## M2 接通前台：Qwen-Audio-Live 真实会话（1.5 周）
 
-- [ ] **M2-1 WS 客户端与握手**
+- [x] **M2-1 WS 客户端与握手** ✅ mock WS 验证 session.update/updated
   - URL：`wss://{WorkspaceId}.{region}.maas.aliyuncs.com/api-ws/v1/live?model=qwen-audio-3.1-live`
   - `session.update`：`model`（前台模型）、`modalities:[text,audio]`、`turn_detection:{type:duplex}`、`delegation:{type:client}`、`instructions`、`voice`
   - 等 `session.updated` 再放行上行；校验返回的 model/instructions（不一致就失败）
   - DoD：单测用本地 WS mock 覆盖握手、超时、错误事件
-- [ ] **M2-2 上行音频**
+- [x] **M2-2 上行音频** ✅ base64 追加，mock 验证
   - 16k PCM 按 20ms 分帧 → base64 → `session.input_audio.append`
   - 按实时节奏限速（允许 4s 突发、1.1 倍持续）；有界队列
   - DoD：丢帧/积压有计数；不因网络写阻塞设备音频回调
-- [ ] **M2-3 下行音频**
+- [x] **M2-3 下行音频** ✅ delta 解码 → sink.OnAudio
   - `session.output_audio.delta` → 解码 → 24k PCM → `ServerEvent.audio(seq)`
   - DoD：设备侧 jitter buffer 能吸收 200ms 抖动；乱序帧丢弃
-- [ ] **M2-4 转写与 turn 关联**
+- [x] **M2-4 转写与 turn 关联** ✅ delta 聚合 + 静默封口；turn 由设备帧携带
   - `session.input_transcript.delta` / `session.output_transcript.delta` 累积、定稿
   - 生成稳定 `turn_id`（harness 生成，给设备与库共用）
   - DoD：每轮 USER/ASSISTANT 至少各一条 final；中途断线保留已收到的部分
-- [ ] **M2-5 用量与空闲关闭**
+- [~] **M2-5 用量与空闲关闭** ⚠️ 用量已接；180s 空闲关闭待补
   - `session.usage.updated`（累计快照，覆盖不累加）、`session.closed` 最终值
   - 无音频且无委派 180s → `session.close`；记录原因
   - DoD：空转 3 分钟后自动关闭；usage 落库与供应商对得上
-- [ ] **M2-6 打断**
+- [~] **M2-6 打断** ⚠️ 设备侧停播 + duplex 接话；供应商取消事件未接
   - 设备 `INTERRUPT` → harness 停转发 + 丢在途 + 标记 `interrupted`
   - 被打断的 assistant 回复按 `text_interrupted` 落库
   - DoD：打断后 300ms 内设备静音；库里标记正确
-- [ ] **M2-7 错误归一化**
+- [~] **M2-7 错误归一化** ⚠️ 错误已转发；稳定错误码映射待真机校准
   - 供应商 `error` / 连接失败 / 鉴权失败 → 7 个错误码映射表
   - DoD：表驱动单测覆盖每个 code；错误消息不含密钥
-- [ ] **M2-8 断线重连**
+- [ ] **M2-8 断线重连**（M1 决策：断线即结束；重连待真机需求确认）
   - 供应商断线：重试 1 次（同配置，新连接）；失败 → `PROVIDER_UNAVAILABLE` 结束
   - 设备断线：结束会话，回收
   - DoD：kill 网络 5 秒的实验有确定行为，不 hang
-- [ ] **M2-9 首音基线测量**
+- [ ] **M2-9 首音基线测量**（需要真实 WorkspaceId/API Key）
   - 20 轮脚本（固定 5 句闲聊 × 4 次），统计 P50/P95
   - 写 `docs/baseline-m2.md`（含每一段的耗时分解：t0→t1→t2→t3→t4）
   - DoD：拿到第一份真实数字，并与 plan 第 8 节目标对比
-- [ ] **M2-10 资源与稳定性**
+- [ ] **M2-10 资源与稳定性**（需要真实账号）
   - `-race` 跑 30 分钟会话；观察 goroutine 数、内存、连接数
   - DoD：无泄漏（goroutine 数回落到基线）
 
-**M2 出口**：和模型连续 10 轮对话、能随时打断、转写完整落库、断网行为确定、有一份真实首音基线。
+**M2 出口**：适配器与协议测试已完成（mock WS）；真实账号的连接、时延、打断与 10 轮对话**尚未验证**，需 `YUNYEZ_LIVE_WORKSPACE_ID` / `YUNYEZ_LIVE_API_KEY`。
 
 ---
 

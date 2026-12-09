@@ -1,7 +1,7 @@
 // Command harness 是 Yunyez 服务端主进程。
 //
 // 装配顺序：配置 → 日志 → store → engine → recorder → gateway → gRPC。
-// M1 只支持 fake 引擎与 memory/postgres 两种 store。
+// 引擎支持 fake 与 qwenlive；store 支持 memory 与 postgres。
 package main
 
 import (
@@ -20,6 +20,7 @@ import (
 	"yunyez/internal/config"
 	"yunyez/internal/engine"
 	"yunyez/internal/engine/fake"
+	"yunyez/internal/engine/qwenlive"
 	"yunyez/internal/gateway"
 	obslog "yunyez/internal/obs/log"
 	"yunyez/internal/obs/rec"
@@ -147,7 +148,14 @@ func openEngine(cfg *config.Config) (engine.Engine, error) {
 	case "fake":
 		return fake.New(), nil
 	case "qwenlive":
-		return nil, fmt.Errorf("session.engine=qwenlive 尚未实现（M2）；先用 fake")
+		return qwenlive.New(qwenlive.Config{
+			WorkspaceID:   cfg.Live.WorkspaceID,
+			Region:        cfg.Live.Region,
+			APIKey:        cfg.Live.APIKey,
+			FrontendModel: cfg.Live.FrontendModel,
+			Voice:         cfg.Live.Voice,
+			Instructions:  cfg.Live.Instructions,
+		})
 	default:
 		return nil, fmt.Errorf("未知 session.engine %q", cfg.Session.Engine)
 	}
