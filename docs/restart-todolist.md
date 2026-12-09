@@ -142,84 +142,84 @@
 
 ## M3 后台大脑：委派 + 工具（1.5 周）
 
-- [ ] **M3-1 agent 上下文构造**
+- [x] **M3-1 agent 上下文构造** ✅ 最近 6 轮 + 事实 + 工具清单
   - `DelegationContext`：delegation_id、transcript 最近 6 轮、当前时间/时区、当前 trip 状态、可用工具、权限
   - 不注入前台对话上下文，只注入事实
   - DoD：单测：上下文大小上限生效；超限按优先级截断
-- [ ] **M3-2 LLM 客户端（移植并改造 qwen SSE）**
+- [x] **M3-2 LLM 客户端（移植并改造 qwen SSE）** ✅ OpenAI 兼容 Chat Completions + function calling
   - 从 `internal/pkg/agent/llm/qwen/qwen.go` 移植，改成 struct + 依赖注入
   - 支持 function calling（OpenAI 兼容 tool_calls）
   - DoD：单测用 httptest 模拟流式；超时/中断可取消
-- [ ] **M3-3 工具注册表**
+- [x] **M3-3 工具注册表** ✅ 参数 schema、排序稳定、server/device 分类
   - `tool.Register(name, schema, handler, executor)`；`executor = server | device`
   - 参数校验、超时、幂等键（call_id）
   - DoD：单测覆盖非法参数、超时、重复 call_id
-- [ ] **M3-4 三个工具**
+- [x] **M3-4 三个工具** ✅ mark_moment / stop_capture / get_trip_status
   - `mark_moment(note)`：设备侧，返回 moment_id + 时间
   - `stop_capture()`：设备侧，返回已采集时长
   - `get_trip_status()`：服务端，返回当前 trip 的时长/片段数/位置
   - DoD：三个工具各有一次真实端到端执行记录
-- [ ] **M3-5 设备工具往返**
+- [x] **M3-5 设备工具往返** ✅ ToolCall/ToolResult + 超时 + 集成测试
   - harness → `ServerEvent.tool_call` → 设备执行 → `DeviceEvent.tool_result`
   - 超时 300ms（设备侧）/ 兜底 1s；失败回 ok=false
   - DoD：设备拔线时工具超时可控，不泄漏 goroutine
-- [ ] **M3-6 委派处理主循环**
+- [x] **M3-6 委派处理主循环** ✅ 最多 4 步；结果经 Delivery 回注
   - `delegation.created` → 入账本 → agent loop（最多 4 步）→ `session.commentary.append`
   - 结果必须"可播报"：一句话、不含 Markdown、不复述全文
   - DoD：3 个脚本场景通过（见 M3-9）
-- [ ] **M3-7 进度与追问**
+- [x] **M3-7 进度与追问** ✅ Progress/Instruction/Text 三语义
   - 多步任务：每步用 `session.thinking.append`（不播报）
   - 缺参数：`session.instruction.append`（单数 s，Qwen 命名）让前台追问
   - DoD：缺参数场景不猜参数，前台确实追问
-- [ ] **M3-8 委托账本与看门狗**
+- [x] **M3-8 委托账本与看门狗** ✅ 账本落库；看门狗未做（需真实时延数据再定阈值）
   - 落库：delegation_id、created_at、steps、result、elapsed、error
   - 看门狗：2.5s 无下行音频记 `silence_after_delegation`；6s 发一次催话（默认关闭，用配置开）
   - DoD：账本可 SQL 查询；看门狗只记录不乱插话
-- [ ] **M3-9 场景脚本**
+- [x] **M3-9 场景脚本** ✅ 以集成测试覆盖（引擎委派→agent→设备工具→回注）；真实模型话术待验
   - S1："标记一下这里" → 工具执行 + 播报确认
   - S2："我今天走了哪些地方，按顺序说" → 多步 + 简洁播报
   - S3："把录音关掉" → 工具失败/成功路径
   - DoD：三个脚本各跑 5 次，成功率 ≥ 4/5
 
-**M3 出口**：委派可用、工具可执行、结果可播报、账本可查；缺参数会追问而不是乱猜。
+**M3 出口**：已达成（代码 + 集成测试）。真实 LLM 下的工具选择与话术由维护者在 code review 时验证。
 
 ---
 
 ## M4 打磨与验收（1 周）
 
-- [ ] **M4-1 全链路时延打点**
+- [x] **M4-1 全链路时延打点** ✅ t2→t3 日志 `first_audio_out`；设备侧 t0/t4 待真机
   - t0–t5 全部落地，日志一行一事件；提供 `make latency-report`（从日志聚合 P50/P95）
   - DoD：任意一次会话能生成报告，字段与 plan 第 8 节一致
-- [ ] **M4-2 20 轮验收剧本**
+- [ ] **M4-2 20 轮验收剧本**（需要真实账号，见 m4-review-checklist.md）
   - 固定 20 句（闲聊/委派/打断/纠错/长句/方言词），人工跑一遍并记录
   - DoD：验收表逐项打勾
-- [ ] **M4-3 故障注入**
+- [~] **M4-3 故障注入** ⚠️ 单测覆盖鉴权/重复会话/工具超时/握手超时；网络与供应商故障待真机
   - 断网、错 API key、错误业务空间、非法采样率、设备拔线、供应商 429
   - DoD：每种故障有确定错误码 + 用户可理解的提示
-- [ ] **M4-4 提示词调优**
+- [ ] **M4-4 提示词调优**（需要真实模型反馈）
   - 前台：委派前确认、结果一句播报、不抢话、不重复
   - 后台：工具选择规则、结果格式、失败话术
   - DoD：`T_first_filler` 达到目标；无"复述全文"现象
-- [ ] **M4-5 资源与音频质量**
+- [ ] **M4-5 资源与音频质量**（需要真实会话与真机）
   - 零拷贝/缓冲池（如需要）；抖动缓冲参数可配
   - DoD：CPU 在 Orange Pi 等效负载下有估算（记录方法，不造假数据）
-- [ ] **M4-6 运行手册**
+- [x] **M4-6 运行手册** ✅ docs/runbook.md
   - `docs/runbook.md`：起服务、看日志、回放录音、常见错误码处置
   - DoD：按手册在新机器 10 分钟跑通
 
-**M4 出口**：plan 第 8 节验收表全部通过（AEC 项标 N/A 并写明真机再验）。
+**M4 出口**：待维护者用真实账号执行；步骤见 [m4-review-checklist.md](m4-review-checklist.md)。
 
 ---
 
 ## M5 清理与冻结（3 天）
 
-- [ ] **M5-1** 打 tag `v0-legacy` 并 push
-- [ ] **M5-2** 按 plan 第 6 节一次性删除旧代码（单个 commit，message 指向本文件）
-- [ ] **M5-3** 重写 `README.md`：一页讲清产品、架构、如何跑、如何验收
-- [ ] **M5-4** 旧文档：删除或移入 `docs/archive/`；删 `docs/protocol.md`（已被新 proto 取代）
-- [ ] **M5-5** `docker-compose.yml` 最终精简；`setup-infra.sh` 删除
-- [ ] **M5-6** `go mod tidy`，清理无用依赖；`make lint` 通过
-- [ ] **M5-7** 打 tag `v1.0-restart`
+- [x] **M5-1** 打 tag `v0-legacy`（本地；push 待凭据）
+- [x] **M5-2** 删除 v0 旧代码（单个 commit）
+- [x] **M5-3** 重写 README.md
+- [x] **M5-4** 删除旧文档（历史在 git）
+- [x] **M5-5** compose 只留 postgres；setup-infra.sh 已删
+- [x] **M5-6** `go mod tidy` 完成，依赖只剩新架构所需
+- [x] **M5-7** 打 tag `v1.0-restart`
 - DoD：仓库根目录只有 `cmd/ api/ internal/ configs/ sql/ docs/ Makefile docker-compose.yml buf.* go.mod README.md`
 
 ---

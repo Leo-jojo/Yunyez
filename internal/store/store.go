@@ -170,6 +170,7 @@ type UsageRepo interface {
 type TripRepo interface {
 	Create(ctx context.Context, t trip.Trip) error
 	Get(ctx context.Context, id string) (trip.Trip, error)
+	End(ctx context.Context, id string, endedAt time.Time) error
 }
 
 // SegmentRepo 管理媒体片段。

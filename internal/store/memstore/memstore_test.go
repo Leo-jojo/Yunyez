@@ -213,3 +213,26 @@ func TestTripsAndSegments(t *testing.T) {
 		t.Fatalf("Seal 未命中应返回 ErrNotFound，实际 %v", err)
 	}
 }
+
+func TestTripEnd(t *testing.T) {
+	ctx := context.Background()
+	st := New()
+
+	tr := trip.Trip{ID: "trip-active", DeviceID: "dev-1", Status: trip.TripStatusActive, StartedAt: base}
+	if err := st.Trips().Create(ctx, tr); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := st.Trips().End(ctx, tr.ID, anHour); err != nil {
+		t.Fatalf("End: %v", err)
+	}
+	got, err := st.Trips().Get(ctx, tr.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Status != trip.TripStatusEnded || got.EndedAt == nil || !got.EndedAt.Equal(anHour) {
+		t.Fatalf("结束状态不符合预期：%+v", got)
+	}
+	if err := st.Trips().End(ctx, "missing", anHour); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("未命中应返回 ErrNotFound，实际 %v", err)
+	}
+}

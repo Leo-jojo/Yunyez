@@ -29,7 +29,49 @@ var (
 	ErrClosed = errors.New("session: closed")
 	// ErrInvalid 表示参数非法。
 	ErrInvalid = errors.New("session: invalid argument")
+	// ErrToolTimeout 表示设备工具执行超时。
+	ErrToolTimeout = errors.New("session: device tool timeout")
 )
+
+// DeviceCall 是下发给设备的工具调用。
+type DeviceCall struct {
+	CallID   string
+	Name     string
+	ArgsJSON string
+	Timeout  time.Duration
+}
+
+// DeviceCallResult 是设备返回的工具结果。
+type DeviceCallResult struct {
+	OK         bool
+	ResultJSON string
+}
+
+// DeviceDispatcher 由 Runtime 实现，供后台 agent 的工具调用使用。
+type DeviceDispatcher interface {
+	Call(ctx context.Context, call DeviceCall) (DeviceCallResult, error)
+}
+
+// DelegationRequest 是交给后台 agent 的委派上下文。
+type DelegationRequest struct {
+	SessionID   string
+	TurnID      string
+	Delegation  engine.Delegation
+	Transcripts []trip.Transcript
+	Facts       engine.Facts
+	Dispatcher  DeviceDispatcher
+}
+
+// DelegationResult 是后台 agent 回注给前台的结果。
+type DelegationResult struct {
+	Text        string // 让前台播报
+	Instruction string // 让前台追问
+}
+
+// Delegator 由后台 agent 实现。
+type Delegator interface {
+	Handle(ctx context.Context, req DelegationRequest) (DelegationResult, error)
+}
 
 // State 是会话对外可见的状态。
 type State string
@@ -50,6 +92,7 @@ type Transport interface {
 	SendStatus(s State) error
 	SendUsage(u engine.Usage) error
 	SendError(code, message string) error
+	SendToolCall(call engine.ToolCall) error
 }
 
 // Recorder 把上下行 PCM 落盘（由 obs/rec 实现）。
@@ -67,15 +110,17 @@ type Hook interface {
 
 // Config 是开启一场会话的参数。
 type Config struct {
-	SessionID  string
-	DeviceID   string
-	EngineName string
-	Input      engine.AudioSpec
-	Output     engine.AudioSpec
-	Locale     string
-	Facts      engine.Facts
-	Recorder   Recorder
-	Hooks      []Hook
+	SessionID      string
+	DeviceID       string
+	EngineName     string
+	Input          engine.AudioSpec
+	Output         engine.AudioSpec
+	Locale         string
+	Facts          engine.Facts
+	Recorder       Recorder
+	Hooks          []Hook
+	Delegator      Delegator
+	BackendTimeout time.Duration
 }
 
 // Timings 是服务端可测的时延点。
@@ -105,13 +150,15 @@ type Runtime struct {
 	store store.Store
 	log   *zap.Logger
 
-	mu          sync.Mutex
-	state       State
-	turnID      string
-	interrupted bool
-	blockSpeak  bool
-	closed      bool
-	timings     Timings
+	mu             sync.Mutex
+	state          State
+	turnID         string
+	interrupted    bool
+	blockSpeak     bool
+	closed         bool
+	timings        Timings
+	pending        map[string]chan DeviceCallResult
+	backendTimeout time.Duration
 }
 
 var _ engine.Sink = (*Runtime)(nil)
@@ -139,14 +186,19 @@ func New(ctx context.Context, cfg Config, eng engine.Engine, tr Transport, st st
 	if logger == nil {
 		logger = zap.NewNop()
 	}
+	if cfg.BackendTimeout <= 0 {
+		cfg.BackendTimeout = 10 * time.Second
+	}
 
 	r := &Runtime{
-		cfg:     cfg,
-		tr:      tr,
-		store:   st,
-		log:     logger.With(zap.String("session_id", cfg.SessionID)),
-		state:   StateConnecting,
-		timings: Timings{OpenedAt: time.Now()},
+		cfg:            cfg,
+		tr:             tr,
+		store:          st,
+		log:            logger.With(zap.String("session_id", cfg.SessionID)),
+		backendTimeout: cfg.BackendTimeout,
+		state:          StateConnecting,
+		timings:        Timings{OpenedAt: time.Now()},
+		pending:        make(map[string]chan DeviceCallResult),
 	}
 
 	es, err := eng.Open(ctx, engine.SessionSpec{
@@ -243,6 +295,7 @@ func (r *Runtime) EndOfInput(ctx context.Context, turnID string) error {
 	r.timings.EndOfInputAt = time.Now()
 	r.mu.Unlock()
 
+	r.log.Info("end_of_input", zap.String("turn_id", turnID))
 	r.transition(StateThinking)
 	return r.es.CommitInput(ctx, turnID)
 }
@@ -310,6 +363,63 @@ func (r *Runtime) Close(ctx context.Context) error {
 	return nil
 }
 
+// Call 下发一次设备工具调用并等待结果。
+func (r *Runtime) Call(ctx context.Context, call DeviceCall) (DeviceCallResult, error) {
+	if call.CallID == "" {
+		return DeviceCallResult{}, fmt.Errorf("%w: call_id 不能为空", ErrInvalid)
+	}
+	timeout := call.Timeout
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+
+	ch := make(chan DeviceCallResult, 1)
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return DeviceCallResult{}, ErrClosed
+	}
+	r.pending[call.CallID] = ch
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.pending, call.CallID)
+		r.mu.Unlock()
+	}()
+
+	if err := r.tr.SendToolCall(engine.ToolCall{
+		CallID:    call.CallID,
+		Name:      call.Name,
+		ArgsJSON:  call.ArgsJSON,
+		TimeoutMS: int32(timeout / time.Millisecond),
+	}); err != nil {
+		return DeviceCallResult{}, err
+	}
+
+	select {
+	case res := <-ch:
+		return res, nil
+	case <-time.After(timeout):
+		return DeviceCallResult{}, ErrToolTimeout
+	case <-ctx.Done():
+		return DeviceCallResult{}, ctx.Err()
+	}
+}
+
+// HandleToolResult 由 gateway 在收到设备 ToolResult 时调用。
+func (r *Runtime) HandleToolResult(callID string, ok bool, resultJSON string) {
+	r.mu.Lock()
+	ch := r.pending[callID]
+	r.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- DeviceCallResult{OK: ok, ResultJSON: resultJSON}:
+	default:
+	}
+}
+
 // ---- engine.Sink ----
 
 // OnAudio 转发引擎音频；被打断或已关闭时丢弃。
@@ -324,6 +434,12 @@ func (r *Runtime) OnAudio(pcm []byte, at time.Time) {
 	}
 	if r.timings.FirstAudioOutAt.IsZero() {
 		r.timings.FirstAudioOutAt = time.Now()
+		if !r.timings.EndOfInputAt.IsZero() {
+			r.log.Info("first_audio_out",
+				zap.String("turn_id", r.turnID),
+				zap.Int64("since_end_of_input_ms", r.timings.FirstAudioOutAt.Sub(r.timings.EndOfInputAt).Milliseconds()),
+			)
+		}
 	}
 	r.mu.Unlock()
 
@@ -479,11 +595,77 @@ func (r *Runtime) OnDelegation(d engine.Delegation) {
 		r.log.Warn("persist delegation failed", zap.Error(err), zap.String("delegation_id", id))
 		return
 	}
-	r.log.Info("delegation recorded; agent wiring lands in M3",
+	r.log.Info("delegation recorded",
 		zap.String("delegation_id", id),
 		zap.String("turn_id", turnID),
 		zap.String("summary", d.Summary),
 	)
+
+	if r.cfg.Delegator == nil {
+		r.log.Warn("no delegator configured; leaving delegation pending", zap.String("delegation_id", id))
+		return
+	}
+	go r.runDelegation(id, d, turnID, at)
+}
+
+// runDelegation 异步执行后台 agent，并把结果回注前台。
+func (r *Runtime) runDelegation(id string, d engine.Delegation, turnID string, createdAt time.Time) {
+	ctx, cancel := context.WithTimeout(context.Background(), r.backendTimeout)
+	defer cancel()
+
+	transcripts, err := r.store.Transcripts().ListBySession(ctx, r.cfg.SessionID)
+	if err != nil {
+		r.log.Warn("load transcripts for delegation failed", zap.Error(err))
+	}
+	if len(transcripts) > 6 {
+		transcripts = transcripts[len(transcripts)-6:]
+	}
+
+	r.mu.Lock()
+	facts := r.cfg.Facts
+	closed := r.closed
+	r.mu.Unlock()
+	if closed {
+		return
+	}
+
+	res, err := r.cfg.Delegator.Handle(ctx, DelegationRequest{
+		SessionID:   r.cfg.SessionID,
+		TurnID:      turnID,
+		Delegation:  d,
+		Transcripts: transcripts,
+		Facts:       facts,
+		Dispatcher:  r,
+	})
+
+	now := time.Now()
+	elapsed := now.Sub(createdAt).Milliseconds()
+	if err != nil {
+		if rerr := r.store.Delegations().Resolve(ctx, id, store.DelegationFailed, "", err.Error(), now, elapsed); rerr != nil {
+			r.log.Warn("resolve delegation failed", zap.Error(rerr))
+		}
+		r.deliver(engine.Delivery{DelegationID: id, Text: "这个我暂时没查成，稍后再试。"})
+		return
+	}
+	if rerr := r.store.Delegations().Resolve(ctx, id, store.DelegationResolved, res.Text, "", now, elapsed); rerr != nil {
+		r.log.Warn("resolve delegation failed", zap.Error(rerr))
+	}
+	if res.Text == "" && res.Instruction == "" {
+		return
+	}
+	r.deliver(engine.Delivery{DelegationID: id, Text: res.Text, Instruction: res.Instruction})
+}
+
+func (r *Runtime) deliver(d engine.Delivery) {
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed {
+		return
+	}
+	if err := r.es.Deliver(context.Background(), d); err != nil {
+		r.log.Warn("deliver failed", zap.Error(err), zap.String("delegation_id", d.DelegationID))
+	}
 }
 
 // OnUsage 覆盖式持久化用量并转发给设备。

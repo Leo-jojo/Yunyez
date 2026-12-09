@@ -3,48 +3,69 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
+	"time"
 
 	"go.uber.org/zap"
 
 	"yunyez/internal/engine"
 	"yunyez/internal/session"
 	"yunyez/internal/store"
+	"yunyez/internal/trip"
 )
 
 // ErrDuplicateSession 表示同一 session_id 已有活跃会话。
 var ErrDuplicateSession = errors.New("gateway: session already exists")
 
-// Manager 管理活跃会话：创建、查重、关闭。
-//
-// M1 一条流一场会话；Manager 的存在是为了断线收尾与未来的多设备并发。
+// ManagerOptions 是会话管理器的依赖。
+type ManagerOptions struct {
+	Engine         engine.Engine
+	Store          store.Store
+	EngineName     string
+	Recorder       session.Recorder
+	Delegator      session.Delegator
+	BackendTimeout time.Duration
+	Logger         *zap.Logger
+}
+
+// Manager 管理活跃会话：创建、查重、trip 生命周期与关闭。
 type Manager struct {
-	eng        engine.Engine
-	st         store.Store
-	engineName string
-	recorder   session.Recorder
-	log        *zap.Logger
+	eng            engine.Engine
+	st             store.Store
+	engineName     string
+	recorder       session.Recorder
+	delegator      session.Delegator
+	backendTimeout time.Duration
+	log            *zap.Logger
 
 	mu       sync.Mutex
 	sessions map[string]*session.Runtime
+	trips    map[string]string
 }
 
 // NewManager 创建会话管理器。
-func NewManager(eng engine.Engine, st store.Store, engineName string, recorder session.Recorder, logger *zap.Logger) *Manager {
-	if logger == nil {
-		logger = zap.NewNop()
+func NewManager(opts ManagerOptions) *Manager {
+	if opts.Logger == nil {
+		opts.Logger = zap.NewNop()
+	}
+	if opts.BackendTimeout <= 0 {
+		opts.BackendTimeout = 10 * time.Second
 	}
 	return &Manager{
-		eng:        eng,
-		st:         st,
-		engineName: engineName,
-		recorder:   recorder,
-		log:        logger,
-		sessions:   make(map[string]*session.Runtime),
+		eng:            opts.Engine,
+		st:             opts.Store,
+		engineName:     opts.EngineName,
+		recorder:       opts.Recorder,
+		delegator:      opts.Delegator,
+		backendTimeout: opts.BackendTimeout,
+		log:            opts.Logger,
+		sessions:       make(map[string]*session.Runtime),
+		trips:          make(map[string]string),
 	}
 }
 
-// Open 创建并登记一场会话。
+// Open 创建并登记一场会话，同时开启对应 trip。
 func (m *Manager) Open(ctx context.Context, cfg session.Config, tr session.Transport) (*session.Runtime, error) {
 	m.mu.Lock()
 	if _, ok := m.sessions[cfg.SessionID]; ok {
@@ -53,8 +74,13 @@ func (m *Manager) Open(ctx context.Context, cfg session.Config, tr session.Trans
 	}
 	m.mu.Unlock()
 
+	if cfg.Facts.TripID == "" {
+		cfg.Facts.TripID = cfg.SessionID
+	}
 	cfg.EngineName = m.engineName
 	cfg.Recorder = m.recorder
+	cfg.Delegator = m.delegator
+	cfg.BackendTimeout = m.backendTimeout
 
 	rt, err := session.New(ctx, cfg, m.eng, tr, m.st, m.log)
 	if err != nil {
@@ -64,6 +90,17 @@ func (m *Manager) Open(ctx context.Context, cfg session.Config, tr session.Trans
 		return nil, err
 	}
 
+	tripID := cfg.Facts.TripID
+	if err := m.st.Trips().Create(ctx, trip.Trip{
+		ID:        tripID,
+		DeviceID:  cfg.DeviceID,
+		Status:    trip.TripStatusActive,
+		StartedAt: time.Now(),
+	}); err != nil && !errors.Is(err, store.ErrDuplicate) {
+		_ = rt.Close(ctx)
+		return nil, fmt.Errorf("create trip: %w", err)
+	}
+
 	m.mu.Lock()
 	if _, ok := m.sessions[cfg.SessionID]; ok {
 		m.mu.Unlock()
@@ -71,20 +108,30 @@ func (m *Manager) Open(ctx context.Context, cfg session.Config, tr session.Trans
 		return nil, ErrDuplicateSession
 	}
 	m.sessions[cfg.SessionID] = rt
+	m.trips[cfg.SessionID] = tripID
 	m.mu.Unlock()
 	return rt, nil
 }
 
-// Close 结算并移除会话；不存在时返回 nil（幂等）。
+// Close 结算并移除会话，同时结束对应 trip；不存在时返回 nil（幂等）。
 func (m *Manager) Close(ctx context.Context, sessionID string) error {
 	m.mu.Lock()
 	rt, ok := m.sessions[sessionID]
+	tripID := m.trips[sessionID]
 	delete(m.sessions, sessionID)
+	delete(m.trips, sessionID)
 	m.mu.Unlock()
+
 	if !ok {
 		return nil
 	}
-	return rt.Close(ctx)
+	err := rt.Close(ctx)
+	if tripID != "" {
+		if terr := m.st.Trips().End(ctx, tripID, time.Now()); terr != nil && !errors.Is(terr, store.ErrNotFound) {
+			m.log.Warn("end trip failed", zap.String("trip_id", tripID), zap.Error(terr))
+		}
+	}
+	return err
 }
 
 // CloseAll 关闭所有会话（进程退出时使用）。

@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +17,10 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	pb "yunyez/api/gen/yunyez/v1"
+	"yunyez/internal/engine"
 	"yunyez/internal/engine/fake"
+	"yunyez/internal/session"
+	"yunyez/internal/store"
 	"yunyez/internal/store/memstore"
 )
 
@@ -23,7 +28,7 @@ func newTestClient(t *testing.T) (pb.ConversationServiceClient, *memstore.Store)
 	t.Helper()
 
 	st := memstore.New()
-	mgr := NewManager(fake.New(), st, "fake", nil, zap.NewNop())
+	mgr := NewManager(ManagerOptions{Engine: fake.New(), Store: st, EngineName: "fake", Logger: zap.NewNop()})
 
 	lis := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
@@ -196,4 +201,140 @@ func TestTalkRejectsDuplicateSession(t *testing.T) {
 			break
 		}
 	}
+}
+
+// delegatingEngine 在 CommitInput 时发出一次委派，并记录 Deliver 结果。
+type delegatingEngine struct {
+	deliveries chan engine.Delivery
+}
+
+func (e *delegatingEngine) Open(ctx context.Context, spec engine.SessionSpec, sink engine.Sink) (engine.Session, error) {
+	return &delegatingSession{sink: sink, deliveries: e.deliveries}, nil
+}
+
+type delegatingSession struct {
+	sink       engine.Sink
+	deliveries chan engine.Delivery
+	mu         sync.Mutex
+	closed     bool
+}
+
+func (s *delegatingSession) Capabilities() engine.Capabilities {
+	return engine.Capabilities{FullDuplex: true, Interrupt: true, Delegation: true, Transcript: true}
+}
+func (s *delegatingSession) SendAudio(ctx context.Context, pcm []byte, at time.Time) error {
+	return nil
+}
+func (s *delegatingSession) CommitInput(ctx context.Context, turnID string) error {
+	go s.sink.OnDelegation(engine.Delegation{ID: "d-1", Summary: "标记这里", Context: "用户说标记这里", At: time.Now()})
+	return nil
+}
+func (s *delegatingSession) Interrupt(ctx context.Context) error                   { return nil }
+func (s *delegatingSession) UpdateFacts(ctx context.Context, f engine.Facts) error { return nil }
+func (s *delegatingSession) Deliver(ctx context.Context, d engine.Delivery) error {
+	s.deliveries <- d
+	return nil
+}
+func (s *delegatingSession) Close(ctx context.Context) (engine.Usage, error) {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	return engine.Usage{}, nil
+}
+
+// deviceDelegator 模拟后台 agent：通过 dispatcher 调设备工具，然后返回可播报文本。
+type deviceDelegator struct{}
+
+func (deviceDelegator) Handle(ctx context.Context, req session.DelegationRequest) (session.DelegationResult, error) {
+	res, err := req.Dispatcher.Call(ctx, session.DeviceCall{
+		CallID: "dev-call-1", Name: "mark_moment", ArgsJSON: `{"note":"看到海了"}`, Timeout: 2 * time.Second,
+	})
+	if err != nil {
+		return session.DelegationResult{}, err
+	}
+	if !res.OK {
+		return session.DelegationResult{}, fmt.Errorf("设备执行失败: %s", res.ResultJSON)
+	}
+	return session.DelegationResult{Text: "已经帮你标记好了"}, nil
+}
+
+func TestDelegationAndDeviceToolRoundTrip(t *testing.T) {
+	st := memstore.New()
+	eng := &delegatingEngine{deliveries: make(chan engine.Delivery, 4)}
+	mgr := NewManager(ManagerOptions{
+		Engine: eng, Store: st, EngineName: "delegating",
+		Delegator: deviceDelegator{}, BackendTimeout: 5 * time.Second,
+		Logger: zap.NewNop(),
+	})
+
+	lis := bufconn.Listen(1 << 20)
+	srv := grpc.NewServer()
+	pb.RegisterConversationServiceServer(srv, NewServer(
+		Config{DeviceToken: "dev-token", EngineName: "delegating"}, mgr, zap.NewNop()))
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(func() { srv.Stop(); _ = lis.Close() })
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatalf("grpc.NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	client := pb.NewConversationServiceClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	stream := startStream(t, ctx, client, "s-tool", "dev-token")
+	if _, err := stream.Recv(); err != nil {
+		t.Fatalf("ready: %v", err)
+	}
+
+	if err := stream.Send(&pb.DeviceEvent{Body: &pb.DeviceEvent_Control{Control: &pb.Control{
+		Command: pb.Control_COMMAND_END_OF_INPUT, TurnId: "turn-1",
+	}}}); err != nil {
+		t.Fatalf("end_of_input: %v", err)
+	}
+
+	var toolCall *pb.ToolCall
+	for toolCall == nil {
+		msg, err := stream.Recv()
+		if err != nil {
+			t.Fatalf("recv tool call: %v", err)
+		}
+		if tc := msg.GetToolCall(); tc != nil {
+			toolCall = tc
+		}
+	}
+	if toolCall.GetName() != "mark_moment" {
+		t.Fatalf("ToolCall = %+v", toolCall)
+	}
+
+	if err := stream.Send(&pb.DeviceEvent{Body: &pb.DeviceEvent_ToolResult{ToolResult: &pb.ToolResult{
+		CallId: toolCall.GetCallId(), Ok: true, ResultJson: `{"moment_id":"m-1"}`,
+	}}}); err != nil {
+		t.Fatalf("tool_result: %v", err)
+	}
+
+	select {
+	case d := <-eng.deliveries:
+		if d.Text != "已经帮你标记好了" {
+			t.Fatalf("Deliver = %+v", d)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("未收到 Deliver")
+	}
+
+	dg, err := st.Delegations().Get(context.Background(), "d-1")
+	if err != nil {
+		t.Fatalf("Get delegation: %v", err)
+	}
+	if dg.Status != store.DelegationResolved || dg.Result != "已经帮你标记好了" {
+		t.Fatalf("委派账本 = %+v", dg)
+	}
+
+	_ = stream.Send(&pb.DeviceEvent{Body: &pb.DeviceEvent_Control{Control: &pb.Control{
+		Command: pb.Control_COMMAND_STOP,
+	}}})
 }

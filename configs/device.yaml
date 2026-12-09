@@ -1,8 +1,0 @@
-# 设备配置 测试
-device:
-  # 设备ID
-  sn: "A0001"
-  # 设备类型
-  type: "sensor"
-  # 设备名称
-  name: "yunyez01"

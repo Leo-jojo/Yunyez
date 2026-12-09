@@ -442,7 +442,7 @@ CONNECTING ──ready──▶ LISTENING ──END_OF_INPUT──▶ THINKING �
 Yunyez/
 ├── cmd/
 │   ├── harness/              # 服务端主进程（gRPC 网关 + 会话 + 后台）
-│   └── simdevice/            # PC 模拟设备：麦克风/扬声器/VAD/gRPC 客户端
+│   └── simdevice/            # PC 模拟设备（file 模式；live 待真机）
 ├── api/
 │   ├── proto/yunyez/v1/      # 唯一的对外契约
 │   └── gen/                  # buf 生成产物（提交入库，便于无工具链环境构建）
@@ -457,14 +457,15 @@ Yunyez/
 │   ├── tool/                 # 工具注册表、参数校验、超时、幂等
 │   ├── trip/                 # 领域模型：Trip/Track/Segment/Transcript/Moment
 │   ├── store/                # repo 接口 + memstore + postgres（含内嵌 migrations）
-│   └── obs/                  # 日志、时延、PCM 录制、用量
+│   └── obs/                  # 日志（log）与 PCM 录制（rec）
 ├── configs/
-│   ├── config.yaml
-│   └── dev/
-├── sql/                      # v0 遗留脚本，M5 删除；新迁移在 internal/store/postgres/migrations/
+│   └── harness.yaml          # 唯一配置入口（环境变量可覆盖）
 ├── docs/
 │   ├── restart-plan.md       # 本文件
 │   ├── restart-todolist.md
+│   ├── m1-acceptance.md      # 验收证据
+│   ├── runbook.md            # 配置/错误码/排障
+│   ├── baseline.md
 │   └── adr/                  # 决策记录（ADR-001 ~）
 ├── buf.yaml / buf.gen.yaml
 ├── Makefile                  # build / test / proto / run-harness / run-sim / lint
@@ -480,6 +481,9 @@ Yunyez/
 ---
 
 ## 6. 旧代码处置
+
+> **2026-12-09 已执行**：按维护者要求，M5 清理提前到实机测试/代码评审之前完成。
+> v0 全部代码已从工作树删除，历史见 tag `v0-legacy`（与 `pre-restart` 同一提交）。
 
 | 路径 | 处置 | 理由 | 时机 |
 |---|---|---|---|
@@ -515,10 +519,10 @@ Yunyez/
 |---|---|---|---|
 | **M0 基线** | 打 tag、修 `go build ./...`、重写 AGENTS.md、Makefile、buf、目录骨架（空包 + 编译通过） | 3 天 | `make build test` 通过；AI 上下文文档已指向新架构 |
 | **M1 骨架** | proto v1 + 生成代码；gateway/session/simdevice 打通；`fake` 引擎回显；转写落库 | 1 周 | 对着麦克风说一句，设备听到提示音，库里多一条转写 |
-| **M2 接通前台** | `qwenlive` 适配器；音频双向；转写/用量；打断；错误归一 | 1.5 周 | 和模型连续对话 10 轮，能打断，转写完整落库 |
-| **M3 后台大脑** | 委托处理；LLM 循环；3 个工具（2 个设备侧 + 1 个服务端）；`commentary` 播报 | 1.5 周 | "标记一下这里"能执行并播报；多步任务能完成 |
-| **M4 打磨与验收** | 时延打点、PCM 录制回放、错误路径、提示词调优、20 轮验收 | 1 周 | 第 8 节验收表全部通过（AEC 项标 N/A） |
-| **M5 清理** | 删旧代码、重写 README/文档、ADR 归档、compose 精简 | 3 天 | 仓库只剩新架构；`git tag v1.0-restart` |
+| **M2 接通前台** | `qwenlive` 适配器；音频双向；转写/用量；打断；错误归一 | 1.5 周 | ✅ 代码 + mock WS 测试；真实账号连接/10 轮/打断待验 |
+| **M3 后台大脑** | 委托处理；LLM 循环；3 个工具；`Delivery` 回注播报 | 1.5 周 | ✅ 代码 + 端到端集成测试（引擎→agent→设备工具→回注）；真实 LLM 待验 |
+| **M4 打磨与验收** | 时延打点、PCM 录制回放、错误路径、提示词调优、20 轮验收 | 1 周 | ⏳ 时延日志/录制/runbook 已完成；真实模型验收待维护者执行 |
+| **M5 清理** | 删旧代码、重写 README/文档、ADR 归档、compose 精简 | 3 天 | ✅ 仓库只剩新架构；tag `v0-legacy` 保留历史 |
 | **M6+ 之后** | 级联引擎适配器 / 3D 可行性 spike / Orange Pi 真机 / Web 控制台 | — | 单独排期 |
 
 **总计：约 6–7 周**（M0–M5）。任何里程碑超时 50%，停下来重新评估范围，不许加人（只有你一个人）。

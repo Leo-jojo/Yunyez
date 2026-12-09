@@ -1,5 +1,0 @@
-# 限流配置
-rate_limit:
-  mode: "local"          # 限流模式: local 或 distributed
-  requests_per_second: 10.0  # 每秒请求数限制
-  burst: 20              # 突发容量

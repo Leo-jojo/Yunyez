@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/grpc"
 
 	pb "yunyez/api/gen/yunyez/v1"
+	"yunyez/internal/agent"
 	"yunyez/internal/config"
 	"yunyez/internal/engine"
 	"yunyez/internal/engine/fake"
@@ -28,6 +30,7 @@ import (
 	"yunyez/internal/store"
 	"yunyez/internal/store/memstore"
 	"yunyez/internal/store/postgres"
+	"yunyez/internal/tool"
 )
 
 func main() {
@@ -76,7 +79,31 @@ func run() error {
 		recorder = r
 	}
 
-	mgr := gateway.NewManager(eng, st, cfg.Session.Engine, recorder, logger)
+	registry := tool.NewRegistry(tool.MarkMoment{}, tool.StopCapture{}, tool.TripStatus{})
+	var delegator session.Delegator
+	if strings.TrimSpace(cfg.Agent.APIKey) != "" {
+		llm, err := agent.NewOpenAI(agent.OpenAIConfig{
+			BaseURL: cfg.Agent.BaseURL,
+			APIKey:  cfg.Agent.APIKey,
+			Model:   cfg.Agent.Model,
+		})
+		if err != nil {
+			return fmt.Errorf("init agent: %w", err)
+		}
+		delegator = agent.New(llm, registry, st, logger)
+	} else {
+		logger.Warn("agent 未配置（YUNYEZ_AGENT_API_KEY 为空），委派将保持 pending")
+	}
+
+	mgr := gateway.NewManager(gateway.ManagerOptions{
+		Engine:         eng,
+		Store:          st,
+		EngineName:     cfg.Session.Engine,
+		Recorder:       recorder,
+		Delegator:      delegator,
+		BackendTimeout: cfg.Session.BackendTimeout,
+		Logger:         logger,
+	})
 	srv := grpc.NewServer()
 	pb.RegisterConversationServiceServer(srv, gateway.NewServer(gateway.Config{
 		DeviceToken: cfg.Server.DeviceToken,

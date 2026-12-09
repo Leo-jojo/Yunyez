@@ -28,10 +28,10 @@ type AudioSpec struct {
 
 // Capabilities 描述引擎实际支持的能力（由适配器和实测决定，不按模型名猜测）。
 type Capabilities struct {
-	FullDuplex bool // 边说边听
-	Interrupt  bool // 可被用户打断
-	Delegation bool // 会发起后台委派
-	Transcript bool // 提供转写事件
+	FullDuplex   bool // 边说边听
+	Interrupt    bool // 可被用户打断
+	Delegation   bool // 会发起后台委派
+	Transcript   bool // 提供转写事件
 	ManualCommit bool // 需要显式 CommitInput（按说按停）
 }
 
@@ -79,6 +79,22 @@ type Delegation struct {
 	At      time.Time
 }
 
+// ToolCall 是要求设备执行的即时动作。
+type ToolCall struct {
+	CallID    string
+	Name      string
+	ArgsJSON  string
+	TimeoutMS int32
+}
+
+// Delivery 是后台结果回到前台的三种语义。
+type Delivery struct {
+	DelegationID string
+	Progress     string // 只影响模型知识，不播报
+	Instruction  string // 让前台追问用户
+	Text         string // 让前台播报的结果
+}
+
 // Usage 是累计用量快照（不是增量）。
 type Usage struct {
 	SessionSeconds int64
@@ -112,5 +128,6 @@ type Session interface {
 	CommitInput(ctx context.Context, turnID string) error
 	Interrupt(ctx context.Context) error
 	UpdateFacts(ctx context.Context, facts Facts) error
+	Deliver(ctx context.Context, d Delivery) error
 	Close(ctx context.Context) (Usage, error)
 }

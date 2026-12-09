@@ -110,6 +110,32 @@ func (s *session) UpdateFacts(ctx context.Context, facts engine.Facts) error {
 	return nil
 }
 
+// Deliver 把后台结果发回前台：进度 / 追问 / 播报分别对应三个事件。
+func (s *session) Deliver(ctx context.Context, d engine.Delivery) error {
+	if d.Progress != "" {
+		if err := s.sendEvent("session.thinking.append", map[string]any{
+			"delegation_id": d.DelegationID, "content": d.Progress,
+		}); err != nil {
+			return err
+		}
+	}
+	if d.Instruction != "" {
+		if err := s.sendEvent("session.instruction.append", map[string]any{
+			"delegation_id": d.DelegationID, "content": d.Instruction,
+		}); err != nil {
+			return err
+		}
+	}
+	if d.Text != "" {
+		if err := s.sendEvent("session.commentary.append", map[string]any{
+			"delegation_id": d.DelegationID, "content": d.Text,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Close 发送 session.close，等待 session.closed 并返回最终用量。
 func (s *session) Close(ctx context.Context) (engine.Usage, error) {
 	s.mu.Lock()

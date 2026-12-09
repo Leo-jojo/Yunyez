@@ -145,6 +145,26 @@ func (s *session) UpdateFacts(ctx context.Context, facts engine.Facts) error {
 	return nil
 }
 
+// Deliver 把后台结果当作助手定稿转写回注。
+func (s *session) Deliver(ctx context.Context, d engine.Delivery) error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return engine.ErrClosed
+	}
+	s.mu.Unlock()
+	if d.Text == "" {
+		return nil
+	}
+	s.sink.OnTranscript(engine.Transcript{
+		Kind:  engine.TranscriptAssistant,
+		Text:  d.Text,
+		Final: true,
+		At:    time.Now(),
+	})
+	return nil
+}
+
 func (s *session) Close(ctx context.Context) (engine.Usage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

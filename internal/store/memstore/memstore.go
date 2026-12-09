@@ -294,6 +294,19 @@ func (r tripRepo) Get(ctx context.Context, id string) (trip.Trip, error) {
 	return copyTrip(v), nil
 }
 
+func (r tripRepo) End(ctx context.Context, id string, endedAt time.Time) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	v, ok := r.s.trips[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	v.Status = trip.TripStatusEnded
+	v.EndedAt = copyTimePtr(&endedAt)
+	r.s.trips[id] = v
+	return nil
+}
+
 // ---- segments ----
 
 type segmentRepo struct{ s *Store }

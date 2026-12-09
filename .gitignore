@@ -1,41 +1,15 @@
-.vscode/
+# 运行时产物
 storage/
+bin/
 
-# 前端依赖
-fronted/admin/yunyez-admin/node_modules/
-fronted/v1/yunyez-admin-v1/node_modules/
-fronted/Yunyez/node_modules/
-
-# nlu 模型
-ai/nlu/model/
-# asr 模型输出
-ai/asr/out/
-# asr 语音数据
-ai/asr/data/
-
-# Python
-__pycache__/
-*.pyc
-*.pyo
-
-# 配置文件
-configs/**/ai.yaml
-configs/**/default.yaml
-
-# 脚本文件
-example/scripts/bash.sh
-
-# Go 构建/模块缓存（本地/沙箱验证用）
+# Go 构建/模块缓存（本地或沙箱验证用）
 .gocache/
 .gomodcache/
 
 # 本地环境与密钥
 .env
-configs/**/*.local.yaml
+configs/*.local.yaml
 
-# docker 配置相关文件-没必要藏着
-# docker/docker-compose.yml
-# docker/init-emqx.sh
-
-# 本地构建产物
-bin/
+# 编辑器
+.vscode/
+.idea/

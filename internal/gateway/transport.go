@@ -154,6 +154,17 @@ func (t *transport) SendUsage(u engine.Usage) error {
 	return nil
 }
 
+// SendToolCall 下发设备工具调用。
+func (t *transport) SendToolCall(call engine.ToolCall) error {
+	t.push(&pb.ServerEvent{Body: &pb.ServerEvent_ToolCall{ToolCall: &pb.ToolCall{
+		CallId:    call.CallID,
+		Name:      call.Name,
+		ArgsJson:  call.ArgsJSON,
+		TimeoutMs: call.TimeoutMS,
+	}}})
+	return nil
+}
+
 // SendError 下发结构化错误。
 func (t *transport) SendError(code, message string) error {
 	t.push(&pb.ServerEvent{Body: &pb.ServerEvent_Error{Error: &pb.Error{

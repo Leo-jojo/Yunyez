@@ -255,6 +255,18 @@ func (r tripRepo) Create(ctx context.Context, v trip.Trip) error {
 	return mapErr(err)
 }
 
+func (r tripRepo) End(ctx context.Context, id string, endedAt time.Time) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE trips SET status=$2, ended_at=$3 WHERE id=$1`,
+		id, string(trip.TripStatusEnded), endedAt)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 func (r tripRepo) Get(ctx context.Context, id string) (trip.Trip, error) {
 	var (
 		v      trip.Trip

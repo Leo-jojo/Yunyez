@@ -25,6 +25,7 @@ type recorder struct {
 	statuses    []State
 	usages      []engine.Usage
 	errors      []string
+	toolCalls   []engine.ToolCall
 }
 
 func (r *recorder) SendAudio(pcm []byte, at time.Time) error {
@@ -54,6 +55,13 @@ func (r *recorder) SendUsage(u engine.Usage) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.usages = append(r.usages, u)
+	return nil
+}
+
+func (r *recorder) SendToolCall(call engine.ToolCall) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.toolCalls = append(r.toolCalls, call)
 	return nil
 }
 
@@ -440,4 +448,155 @@ func TestRecorderWritesPCM(t *testing.T) {
 	if len(out) != 14400 {
 		t.Errorf("输出录制 = %d 字节，want 14400", len(out))
 	}
+}
+
+func TestDeviceToolDispatch(t *testing.T) {
+	r, rec, _ := newRuntime(t)
+	ctx := context.Background()
+
+	type result struct {
+		res DeviceCallResult
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		res, err := r.Call(ctx, DeviceCall{
+			CallID: "c-1", Name: "mark_moment",
+			ArgsJSON: `{"note":"看到海了"}`, Timeout: time.Second,
+		})
+		done <- result{res: res, err: err}
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		rec.mu.Lock()
+		sent := len(rec.toolCalls)
+		rec.mu.Unlock()
+		if sent > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("ToolCall 未下发")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	rec.mu.Lock()
+	call := rec.toolCalls[0]
+	rec.mu.Unlock()
+	if call.Name != "mark_moment" || call.ArgsJSON != `{"note":"看到海了"}` {
+		t.Fatalf("ToolCall = %+v", call)
+	}
+
+	r.HandleToolResult("c-1", true, `{"moment_id":"m-1"}`)
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("Call: %v", got.err)
+	}
+	if !got.res.OK || got.res.ResultJSON != `{"moment_id":"m-1"}` {
+		t.Fatalf("结果 = %+v", got.res)
+	}
+}
+
+func TestDeviceToolTimeout(t *testing.T) {
+	r, _, _ := newRuntime(t)
+	_, err := r.Call(context.Background(), DeviceCall{
+		CallID: "c-timeout", Name: "mark_moment", Timeout: 30 * time.Millisecond,
+	})
+	if !errors.Is(err, ErrToolTimeout) {
+		t.Fatalf("err = %v，want ErrToolTimeout", err)
+	}
+}
+
+type stubDelegator struct {
+	mu     sync.Mutex
+	req    DelegationRequest
+	res    DelegationResult
+	err    error
+	called chan struct{}
+	once   sync.Once
+}
+
+func newStubDelegator(res DelegationResult, err error) *stubDelegator {
+	return &stubDelegator{res: res, err: err, called: make(chan struct{})}
+}
+
+func (s *stubDelegator) Handle(ctx context.Context, req DelegationRequest) (DelegationResult, error) {
+	s.mu.Lock()
+	s.req = req
+	s.mu.Unlock()
+	s.once.Do(func() { close(s.called) })
+	return s.res, s.err
+}
+
+func (s *stubDelegator) request() DelegationRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.req
+}
+
+func eventually(t *testing.T, cond func() bool, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("条件在超时前未满足")
+}
+
+func TestDelegationDeliveredToEngine(t *testing.T) {
+	dep := newStubDelegator(DelegationResult{Text: "已经帮你标记好了"}, nil)
+	r, rec, st := newRuntimeWith(t, func(c *Config) {
+		c.Delegator = dep
+		c.BackendTimeout = time.Second
+	})
+	ctx := context.Background()
+
+	r.OnDelegation(engine.Delegation{ID: "d-1", Summary: "标记这里"})
+
+	select {
+	case <-dep.called:
+	case <-time.After(time.Second):
+		t.Fatal("Delegator 未被调用")
+	}
+
+	eventually(t, func() bool { return rec.transcriptCount() >= 1 }, time.Second)
+	eventually(t, func() bool {
+		d, err := st.Delegations().Get(ctx, "d-1")
+		return err == nil && d.Status == store.DelegationResolved && d.Result == "已经帮你标记好了"
+	}, time.Second)
+
+	req := dep.request()
+	if req.SessionID != "s-1" || req.Delegation.ID != "d-1" {
+		t.Errorf("委派请求 = %+v", req)
+	}
+	if req.Dispatcher == nil {
+		t.Error("委派请求应携带设备 dispatcher")
+	}
+}
+
+func TestDelegationFailureDeliversFallback(t *testing.T) {
+	dep := newStubDelegator(DelegationResult{}, errors.New("llm down"))
+	r, rec, st := newRuntimeWith(t, func(c *Config) {
+		c.Delegator = dep
+		c.BackendTimeout = time.Second
+	})
+	ctx := context.Background()
+
+	r.OnDelegation(engine.Delegation{ID: "d-2", Summary: "查天气"})
+
+	select {
+	case <-dep.called:
+	case <-time.After(time.Second):
+		t.Fatal("Delegator 未被调用")
+	}
+
+	eventually(t, func() bool {
+		d, err := st.Delegations().Get(ctx, "d-2")
+		return err == nil && d.Status == store.DelegationFailed
+	}, time.Second)
+	eventually(t, func() bool { return rec.transcriptCount() >= 1 }, time.Second)
 }

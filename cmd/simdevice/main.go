@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -73,7 +74,14 @@ func run() error {
 		return fmt.Errorf("open stream: %w", err)
 	}
 
-	if err := stream.Send(&pb.DeviceEvent{Body: &pb.DeviceEvent_Start{Start: &pb.SessionStart{
+	var sendMu sync.Mutex
+	send := func(ev *pb.DeviceEvent) error {
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		return stream.Send(ev)
+	}
+
+	if err := send(&pb.DeviceEvent{Body: &pb.DeviceEvent_Start{Start: &pb.SessionStart{
 		SessionId:  *sessionID,
 		DeviceId:   *deviceID,
 		Token:      *token,
@@ -144,6 +152,18 @@ func run() error {
 					body.Usage.GetSessionSeconds(), body.Usage.GetBackendTokens())
 			case *pb.ServerEvent_Error:
 				fmt.Printf("[error] %s: %s\n", body.Error.GetCode(), body.Error.GetMessage())
+			case *pb.ServerEvent_ToolCall:
+				call := body.ToolCall
+				fmt.Printf("[tool_call] %s %s\n", call.GetName(), call.GetArgsJson())
+				ok, resultJSON := executeTool(call)
+				if err := send(&pb.DeviceEvent{Body: &pb.DeviceEvent_ToolResult{ToolResult: &pb.ToolResult{
+					CallId:     call.GetCallId(),
+					Ok:         ok,
+					ResultJson: resultJSON,
+				}}}); err != nil {
+					recvDone <- err
+					return
+				}
 			}
 		}
 	}()
@@ -154,7 +174,7 @@ func run() error {
 			end = len(wav.PCM)
 		}
 		frame := wav.PCM[i*frameBytes : end]
-		if err := stream.Send(&pb.DeviceEvent{Body: &pb.DeviceEvent_Audio{Audio: &pb.AudioFrame{
+		if err := send(&pb.DeviceEvent{Body: &pb.DeviceEvent_Audio{Audio: &pb.AudioFrame{
 			Pcm:          frame,
 			Seq:          uint32(i + 1),
 			CapturedAtMs: time.Now().UnixMilli(),
@@ -167,7 +187,7 @@ func run() error {
 		}
 	}
 
-	if err := stream.Send(&pb.DeviceEvent{Body: &pb.DeviceEvent_Control{Control: &pb.Control{
+	if err := send(&pb.DeviceEvent{Body: &pb.DeviceEvent_Control{Control: &pb.Control{
 		Command: pb.Control_COMMAND_END_OF_INPUT,
 		TurnId:  *turnID,
 	}}}); err != nil {
@@ -184,7 +204,7 @@ func run() error {
 
 	// 给尾部音频一点时间；随后 STOP 并等待服务端收尾。
 	time.Sleep(300 * time.Millisecond)
-	_ = stream.Send(&pb.DeviceEvent{Body: &pb.DeviceEvent_Control{Control: &pb.Control{
+	_ = send(&pb.DeviceEvent{Body: &pb.DeviceEvent_Control{Control: &pb.Control{
 		Command: pb.Control_COMMAND_STOP,
 	}}})
 	_ = stream.CloseSend()
@@ -202,4 +222,26 @@ func run() error {
 		return fmt.Errorf("没有收到下行音频")
 	}
 	return nil
+}
+
+// executeTool 模拟设备执行即时动作。
+func executeTool(call *pb.ToolCall) (bool, string) {
+	switch call.GetName() {
+	case "mark_moment":
+		var args struct {
+			Note string `json:"note"`
+		}
+		_ = json.Unmarshal([]byte(call.GetArgsJson()), &args)
+		out, _ := json.Marshal(map[string]any{
+			"moment_id": "sim-" + call.GetCallId(),
+			"note":      args.Note,
+			"at":        time.Now().Format(time.RFC3339),
+		})
+		return true, string(out)
+	case "stop_capture":
+		return true, `{"stopped":true}`
+	default:
+		out, _ := json.Marshal(map[string]any{"error": "unsupported tool: " + call.GetName()})
+		return false, string(out)
+	}
 }

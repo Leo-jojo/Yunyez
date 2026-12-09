@@ -160,7 +160,7 @@ func (s *Server) Talk(stream pb.ConversationService_TalkServer) error {
 				return nil
 			}
 		case *pb.DeviceEvent_ToolResult:
-			log.Info("tool result ignored until M3", zap.String("call_id", body.ToolResult.GetCallId()))
+			rt.HandleToolResult(body.ToolResult.GetCallId(), body.ToolResult.GetOk(), body.ToolResult.GetResultJson())
 		case *pb.DeviceEvent_Start:
 			log.Warn("duplicate SessionStart ignored")
 		}
