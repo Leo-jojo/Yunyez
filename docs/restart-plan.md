@@ -497,7 +497,7 @@ Yunyez/
 | `fronted/**` | 删除（或 M6 再决定是否重做） | 拼写错误 + 设备管理后台，M1 无用 | M5 |
 | `sql/{device,auth}` | 删除 | 无领域归属 | M5 |
 | `docs/*.md`（旧） | 删除或移入 `docs/archive/` | 与新技术栈矛盾，留着会误导人和 AI | M5 |
-| `QWEN.md`、`.qwen/**` | **M0 就重写** | 这是给 AI 的上下文文档；不改它，AI 会按旧结构生成代码 | M0 |
+| `AGENTS.md`（原 `QWEN.md`）、`.qwen/**` | **M0 已迁移/删除** | 这是给 AI 的上下文文档；不改它，AI 会按旧结构生成代码。qwen cli 已停用，统一用 AGENTS.md | M0 |
 | `README*.md`、`setup-infra.sh` | 重写 | 当前内容与仓库事实不符（`go run .` 跑不了） | M5 |
 
 删除前执行：`git tag v0-legacy && git push --tags`。删除用一个 commit 完成，commit message 写明"移除 v0 遗留代码，见 docs/restart-plan.md 第 6 节"。
@@ -510,7 +510,7 @@ Yunyez/
 
 | 里程碑 | 内容 | 估时 | 出口标准 |
 |---|---|---|---|
-| **M0 基线** | 打 tag、修 `go build ./...`、重写 QWEN.md、Makefile、buf、目录骨架（空包 + 编译通过） | 3 天 | `make build test` 通过；AI 上下文文档已指向新架构 |
+| **M0 基线** | 打 tag、修 `go build ./...`、重写 AGENTS.md、Makefile、buf、目录骨架（空包 + 编译通过） | 3 天 | `make build test` 通过；AI 上下文文档已指向新架构 |
 | **M1 骨架** | proto v1 + 生成代码；gateway/session/simdevice 打通；`fake` 引擎回显；转写落库 | 1 周 | 对着麦克风说一句，设备听到提示音，库里多一条转写 |
 | **M2 接通前台** | `qwenlive` 适配器；音频双向；转写/用量；打断；错误归一 | 1.5 周 | 和模型连续对话 10 轮，能打断，转写完整落库 |
 | **M3 后台大脑** | 委托处理；LLM 循环；3 个工具（2 个设备侧 + 1 个服务端）；`commentary` 播报 | 1.5 周 | "标记一下这里"能执行并播报；多步任务能完成 |

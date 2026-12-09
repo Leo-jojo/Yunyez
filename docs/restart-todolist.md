@@ -17,8 +17,8 @@
 ## M0 基线（3 天）
 
 - [x] **M0-1 重写 AI 上下文文档（最高优先级）** ✅ `a707995`
-  - 改 `QWEN.md`：只描述新架构（harness / engine / agent / trip / gRPC / Qwen-Audio-Live）、新目录、`make` 命令、禁止事项
-  - 删或重写 `.qwen/agents/*`、`.qwen/settings.json`
+  - 改 `AGENTS.md`：只描述新架构（harness / engine / agent / trip / gRPC / Qwen-Audio-Live）、新目录、`make` 命令、禁止事项
+  - 删除 `.qwen/`（不再使用 qwen cli；上下文统一由 `AGENTS.md` 承担）
   - DoD：文档里出现的每条命令都能跑；不再出现 `go run .`、MQTT、`cmd/server`
 - [x] **M0-2 目录骨架** ✅ `a707995`
   - 建 `cmd/{harness,simdevice}`、`internal/{gateway,session,engine,agent,tool,trip,store,obs}`、`api/proto/yunyez/v1`、`sql/migrations`、`docs/adr`
@@ -40,7 +40,7 @@
   - `docker-compose.yml` 只留 postgres（统一版本的 postgres:16）；删 emqx/redis
   - DoD：`make db-up` 后 `psql` 能连
 
-**M0 出口**：`make build test lint proto` 全绿（已达成；`build-all` 需本机）；`QWEN.md` 已指向新架构；目录骨架可编译。
+**M0 出口**：`make build test lint proto` 全绿（已达成；`build-all` 需本机）；`AGENTS.md` 已指向新架构；目录骨架可编译。
 
 ---
 
