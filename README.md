@@ -41,14 +41,19 @@ make build
 
 预期：`ready → listening → thinking → 用户/助手转写 → speaking → closed`，并写出下行 PCM。
 
-切换真实模型与后台 agent：
+切换真实模型与后台 agent（渠道配置写在数据库，热更新；YAML 只做兜底）：
 
 ```bash
-export YUNYEZ_SESSION_ENGINE=qwenlive
-export YUNYEZ_LIVE_WORKSPACE_ID=<业务空间>
-export YUNYEZ_LIVE_API_KEY=<Key>
-export YUNYEZ_AGENT_API_KEY=<DashScope Key>
+export YUNYEZ_SECRETS_MASTER_KEY=<base64 32 字节>
+export YUNYEZ_STORE_DRIVER=postgres
+export YUNYEZ_STORE_POSTGRES_DSN='postgres://...'
+
+./bin/ctl -cmd set-live  -workspace-id <业务空间> -api-key <Key> -model qwen-audio-4.0-realtime-preview
+./bin/ctl -cmd set-agent -base-url https://dashscope.aliyuncs.com/compatible-mode/v1 \
+          -api-key <Key> -model qwen-plus
 ```
+
+改完下一场会话即生效，不需要重启进程。
 
 完整配置、错误码与排障见 [docs/runbook.md](docs/runbook.md)。
 
@@ -58,6 +63,7 @@ export YUNYEZ_AGENT_API_KEY=<DashScope Key>
 |---|---|
 | `cmd/harness` | 服务端入口 |
 | `cmd/simdevice` | PC 模拟设备（文件模式） |
+| `cmd/ctl` | 运行时配置写入与查看 |
 | `internal/gateway` | gRPC 接入、会话管理 |
 | `internal/session` | 会话运行时、委派、工具往返 |
 | `internal/engine` | 前台引擎接口，`fake` 与 `qwenlive` |
@@ -65,6 +71,7 @@ export YUNYEZ_AGENT_API_KEY=<DashScope Key>
 | `internal/tool` | 工具注册与内置工具 |
 | `internal/trip` | Trip/Track/Segment/Transcript 等领域类型 |
 | `internal/store` | 持久化接口、memstore、Postgres + 迁移 |
+| `internal/settings` | 运行时配置：加密、快照、热更新 |
 | `internal/obs` | 日志与 PCM 录制 |
 | `api/proto/yunyez/v1` | 设备契约 |
 

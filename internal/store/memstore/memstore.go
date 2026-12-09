@@ -26,6 +26,8 @@ type Store struct {
 	trips         map[string]trip.Trip
 	segments      map[string][]trip.Segment
 	segmentIDs    map[string]struct{}
+	settings      map[string]store.SettingsEntry
+	settingsVer   int64
 }
 
 var _ store.Store = (*Store)(nil)
@@ -42,6 +44,7 @@ func New() *Store {
 		trips:         make(map[string]trip.Trip),
 		segments:      make(map[string][]trip.Segment),
 		segmentIDs:    make(map[string]struct{}),
+		settings:      make(map[string]store.SettingsEntry),
 	}
 }
 
@@ -51,6 +54,7 @@ func (s *Store) Delegations() store.DelegationRepo { return delegationRepo{s} }
 func (s *Store) Usages() store.UsageRepo           { return usageRepo{s} }
 func (s *Store) Trips() store.TripRepo             { return tripRepo{s} }
 func (s *Store) Segments() store.SegmentRepo       { return segmentRepo{s} }
+func (s *Store) Settings() store.SettingsRepo      { return settingsRepo{s} }
 
 func (s *Store) Ping(ctx context.Context) error { return nil }
 func (s *Store) Close()                         {}
@@ -354,4 +358,53 @@ func (r segmentRepo) ListByTrip(ctx context.Context, tripID string) ([]trip.Segm
 		return v[i].StartedAt.Before(v[j].StartedAt)
 	})
 	return v, nil
+}
+
+// ---- settings ----
+
+type settingsRepo struct{ s *Store }
+
+func (r settingsRepo) Put(ctx context.Context, section string, valueEnc []byte) (int64, error) {
+	entry := store.SettingsEntry{Section: section, ValueEnc: valueEnc}
+	if err := entry.Validate(); err != nil {
+		return 0, err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.settingsVer++
+	entry.Version = r.s.settingsVer
+	entry.UpdatedAt = time.Now()
+	entry.ValueEnc = append([]byte(nil), valueEnc...)
+	r.s.settings[section] = entry
+	return entry.Version, nil
+}
+
+func (r settingsRepo) Get(ctx context.Context, section string) (store.SettingsEntry, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	v, ok := r.s.settings[section]
+	if !ok {
+		return store.SettingsEntry{}, store.ErrNotFound
+	}
+	v.ValueEnc = append([]byte(nil), v.ValueEnc...)
+	return v, nil
+}
+
+func (r settingsRepo) List(ctx context.Context) ([]store.SettingsEntry, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	out := make([]store.SettingsEntry, 0, len(r.s.settings))
+	for _, v := range r.s.settings {
+		cp := v
+		cp.ValueEnc = append([]byte(nil), v.ValueEnc...)
+		out = append(out, cp)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Section < out[j].Section })
+	return out, nil
+}
+
+func (r settingsRepo) MaxVersion(ctx context.Context) (int64, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	return r.s.settingsVer, nil
 }

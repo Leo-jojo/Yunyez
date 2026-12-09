@@ -28,7 +28,7 @@ func newTestClient(t *testing.T) (pb.ConversationServiceClient, *memstore.Store)
 	t.Helper()
 
 	st := memstore.New()
-	mgr := NewManager(ManagerOptions{Engine: fake.New(), Store: st, EngineName: "fake", Logger: zap.NewNop()})
+	mgr := NewManager(ManagerOptions{EngineProvider: engine.Static{Eng: fake.New(), Name: "fake"}, Store: st, Logger: zap.NewNop()})
 
 	lis := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
@@ -262,9 +262,11 @@ func TestDelegationAndDeviceToolRoundTrip(t *testing.T) {
 	st := memstore.New()
 	eng := &delegatingEngine{deliveries: make(chan engine.Delivery, 4)}
 	mgr := NewManager(ManagerOptions{
-		Engine: eng, Store: st, EngineName: "delegating",
-		Delegator: deviceDelegator{}, BackendTimeout: 5 * time.Second,
-		Logger: zap.NewNop(),
+		EngineProvider: engine.Static{Eng: eng, Name: "delegating"},
+		Store:          st,
+		Delegator:      deviceDelegator{},
+		BackendTimeout: 5 * time.Second,
+		Logger:         zap.NewNop(),
 	})
 
 	lis := bufconn.Listen(1 << 20)

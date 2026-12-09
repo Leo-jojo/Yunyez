@@ -32,6 +32,7 @@ type Store interface {
 	Usages() UsageRepo
 	Trips() TripRepo
 	Segments() SegmentRepo
+	Settings() SettingsRepo
 
 	Ping(ctx context.Context) error
 	Close()
@@ -164,6 +165,35 @@ func (u UsageRecord) Validate() error {
 type UsageRepo interface {
 	Upsert(ctx context.Context, u UsageRecord) error
 	Get(ctx context.Context, sessionID string) (UsageRecord, error)
+}
+
+// SettingsEntry 是一段运行时配置（值已加密）。
+type SettingsEntry struct {
+	Section   string // live | agent | tools
+	ValueEnc  []byte // 密文；明文从不落库
+	Version   int64  // 单调递增，用于变更检测
+	UpdatedAt time.Time
+}
+
+// Validate 校验配置条目。
+func (e SettingsEntry) Validate() error {
+	if e.Section == "" {
+		return fmt.Errorf("settings.section 不能为空")
+	}
+	if len(e.ValueEnc) == 0 {
+		return fmt.Errorf("settings.value_enc 不能为空")
+	}
+	return nil
+}
+
+// SettingsRepo 管理运行时配置（热更新的源头）。
+type SettingsRepo interface {
+	// Put 覆盖写入一段配置并返回新版本号。
+	Put(ctx context.Context, section string, valueEnc []byte) (int64, error)
+	Get(ctx context.Context, section string) (SettingsEntry, error)
+	List(ctx context.Context) ([]SettingsEntry, error)
+	// MaxVersion 返回当前最大版本号，用于廉价地探测变更。
+	MaxVersion(ctx context.Context) (int64, error)
 }
 
 // TripRepo 管理旅行。

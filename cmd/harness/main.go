@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -22,7 +21,6 @@ import (
 	"yunyez/internal/config"
 	"yunyez/internal/engine"
 	"yunyez/internal/engine/fake"
-	"yunyez/internal/engine/qwenlive"
 	"yunyez/internal/gateway"
 	obslog "yunyez/internal/obs/log"
 	"yunyez/internal/obs/rec"
@@ -69,6 +67,12 @@ func run() error {
 		return err
 	}
 
+	resolver, err := buildResolver(cfg, st, logger)
+	if err != nil {
+		return err
+	}
+	resolver.Start(ctx)
+
 	var recorder session.Recorder
 	if cfg.Obs.RecordDir != "" {
 		r, err := rec.New(cfg.Obs.RecordDir)
@@ -80,25 +84,18 @@ func run() error {
 	}
 
 	registry := tool.NewRegistry(tool.MarkMoment{}, tool.StopCapture{}, tool.TripStatus{})
-	var delegator session.Delegator
-	if strings.TrimSpace(cfg.Agent.APIKey) != "" {
-		llm, err := agent.NewOpenAI(agent.OpenAIConfig{
-			BaseURL: cfg.Agent.BaseURL,
-			APIKey:  cfg.Agent.APIKey,
-			Model:   cfg.Agent.Model,
-		})
-		if err != nil {
-			return fmt.Errorf("init agent: %w", err)
-		}
-		delegator = agent.New(llm, registry, st, logger)
-	} else {
-		logger.Warn("agent 未配置（YUNYEZ_AGENT_API_KEY 为空），委派将保持 pending")
+	delegator := agent.NewWithFactory(agentClientFactory(resolver), registry, st, logger)
+
+	provider := &liveProvider{
+		resolver: resolver,
+		fakeEng:  eng,
+		fixed:    cfg.Session.Engine,
+		log:      logger,
 	}
 
 	mgr := gateway.NewManager(gateway.ManagerOptions{
-		Engine:         eng,
+		EngineProvider: provider,
 		Store:          st,
-		EngineName:     cfg.Session.Engine,
 		Recorder:       recorder,
 		Delegator:      delegator,
 		BackendTimeout: cfg.Session.BackendTimeout,
@@ -118,11 +115,16 @@ func run() error {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(lis) }()
 
+	snap := resolver.Current()
 	logger.Info("harness 启动",
 		zap.String("addr", cfg.Server.GRPCAddr),
 		zap.String("engine", cfg.Session.Engine),
 		zap.String("store", cfg.Store.Driver),
 		zap.Bool("recording", recorder != nil),
+		zap.Bool("runtime_config", resolver.Enabled()),
+		zap.String("config_source", snap.Source),
+		zap.Bool("live_enabled", snap.Live.Enabled),
+		zap.Bool("agent_enabled", snap.Agent.Enabled),
 	)
 
 	select {
@@ -175,14 +177,9 @@ func openEngine(cfg *config.Config) (engine.Engine, error) {
 	case "fake":
 		return fake.New(), nil
 	case "qwenlive":
-		return qwenlive.New(qwenlive.Config{
-			WorkspaceID:   cfg.Live.WorkspaceID,
-			Region:        cfg.Live.Region,
-			APIKey:        cfg.Live.APIKey,
-			FrontendModel: cfg.Live.FrontendModel,
-			Voice:         cfg.Live.Voice,
-			Instructions:  cfg.Live.Instructions,
-		})
+		// 真实引擎由 liveProvider 按运行时配置在每次会话开始时构造；
+		// 这里返回 fake 仅供 provider 兜底，不参与实际建连。
+		return fake.New(), nil
 	default:
 		return nil, fmt.Errorf("未知 session.engine %q", cfg.Session.Engine)
 	}

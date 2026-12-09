@@ -22,7 +22,45 @@ make build
 
 预期：simdevice 打印 `ready → listening → thinking → 两条转写 → speaking → closed`，并写出 14400 字节下行 PCM。
 
-## 切换引擎 / 存储（环境变量覆盖配置）
+## 配置分层（先读这段）
+
+| 层 | 放什么 | 在哪改 |
+|---|---|---|
+| 引导 | 监听地址、日志、store 驱动/DSN、设备令牌、**主密钥** | `configs/harness.yaml` 或 `YUNYEZ_*` 环境变量，改完重启 |
+| 运行时 | 渠道 `base_url`/`workspace_id`/`region`/`api_key`/`model`/`voice`/`instructions`、工具开关 | 数据库，`ctl` 写入，harness 每 5s 轮询热加载 |
+
+优先级：数据库 > 引导配置兜底。详见 [ADR-010](adr/ADR-010-runtime-config.md)。
+
+> `store.driver=memory` 时没有外部写入者，运行时配置不可用（进程内），此时完全依赖引导配置。
+> 热更新只在 `store.driver=postgres` 下成立。
+
+### 写入运行时配置（推荐方式）
+
+```bash
+export YUNYEZ_SECRETS_MASTER_KEY="$(python3 -c 'import os,base64;print(base64.b64encode(os.urandom(32)).decode())')"
+export YUNYEZ_STORE_DRIVER=postgres
+export YUNYEZ_STORE_POSTGRES_DSN='postgres://...'
+
+# 前台语音渠道
+./bin/ctl -cmd set-live \
+  -workspace-id <业务空间ID> -region cn-beijing \
+  -api-key <Key> -model qwen-audio-4.0-realtime-preview -voice yunshu \
+  -instructions "你是一位随身旅伴，用简短中文口语回应。"
+
+# 后台 LLM 渠道
+./bin/ctl -cmd set-agent \
+  -base-url https://dashscope.aliyuncs.com/compatible-mode/v1 \
+  -api-key <Key> -model qwen-plus
+
+./bin/ctl -cmd list
+./bin/ctl -cmd get -section live      # API Key 已脱敏
+```
+
+主密钥一旦丢失，库里的渠道配置无法解密（只能重写）。请与备份策略一起保管。
+
+## 切换到真实引擎 / 存储（引导配置）
+
+以下仅是**兜底**方式：适合本地临时调试，不适合日常运营（改一次要重启）。
 
 ```bash
 # 真实前台语音模型（需要业务空间额度）

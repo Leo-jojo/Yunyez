@@ -7,6 +7,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"yunyez/internal/trip"
@@ -116,6 +117,31 @@ type Sink interface {
 // Engine 是前台语音引擎。
 type Engine interface {
 	Open(ctx context.Context, spec SessionSpec, sink Sink) (Session, error)
+}
+
+// Provider 按"当前"运行时配置产出引擎：每场会话调用一次。
+//
+// 这样改配置只影响下一场会话，不会把进行中的对话切到另一个模型/音色上。
+type Provider interface {
+	Engine() (Engine, string, error)
+}
+
+// Static 是固定引擎（测试与兜底用）。
+type Static struct {
+	Eng  Engine
+	Name string
+}
+
+// Engine 实现 Provider。
+func (s Static) Engine() (Engine, string, error) {
+	if s.Eng == nil {
+		return nil, "", fmt.Errorf("engine: Static 未提供引擎")
+	}
+	name := s.Name
+	if name == "" {
+		name = "static"
+	}
+	return s.Eng, name, nil
 }
 
 // Session 是一场上游语音会话。

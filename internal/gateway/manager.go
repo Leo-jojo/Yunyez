@@ -20,9 +20,9 @@ var ErrDuplicateSession = errors.New("gateway: session already exists")
 
 // ManagerOptions 是会话管理器的依赖。
 type ManagerOptions struct {
-	Engine         engine.Engine
+	// EngineProvider 每场会话取一次（支持运行时配置热更新）。
+	EngineProvider engine.Provider
 	Store          store.Store
-	EngineName     string
 	Recorder       session.Recorder
 	Delegator      session.Delegator
 	BackendTimeout time.Duration
@@ -31,9 +31,8 @@ type ManagerOptions struct {
 
 // Manager 管理活跃会话：创建、查重、trip 生命周期与关闭。
 type Manager struct {
-	eng            engine.Engine
+	provider       engine.Provider
 	st             store.Store
-	engineName     string
 	recorder       session.Recorder
 	delegator      session.Delegator
 	backendTimeout time.Duration
@@ -53,9 +52,8 @@ func NewManager(opts ManagerOptions) *Manager {
 		opts.BackendTimeout = 10 * time.Second
 	}
 	return &Manager{
-		eng:            opts.Engine,
+		provider:       opts.EngineProvider,
 		st:             opts.Store,
-		engineName:     opts.EngineName,
 		recorder:       opts.Recorder,
 		delegator:      opts.Delegator,
 		backendTimeout: opts.BackendTimeout,
@@ -77,12 +75,20 @@ func (m *Manager) Open(ctx context.Context, cfg session.Config, tr session.Trans
 	if cfg.Facts.TripID == "" {
 		cfg.Facts.TripID = cfg.SessionID
 	}
-	cfg.EngineName = m.engineName
 	cfg.Recorder = m.recorder
 	cfg.Delegator = m.delegator
 	cfg.BackendTimeout = m.backendTimeout
 
-	rt, err := session.New(ctx, cfg, m.eng, tr, m.st, m.log)
+	if m.provider == nil {
+		return nil, fmt.Errorf("gateway: 未配置引擎提供者")
+	}
+	eng, engineName, err := m.provider.Engine()
+	if err != nil {
+		return nil, fmt.Errorf("gateway: 获取引擎: %w", err)
+	}
+	cfg.EngineName = engineName
+
+	rt, err := session.New(ctx, cfg, eng, tr, m.st, m.log)
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
 			return nil, ErrDuplicateSession

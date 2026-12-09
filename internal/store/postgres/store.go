@@ -53,6 +53,7 @@ func (s *Store) Delegations() store.DelegationRepo { return delegationRepo{s.poo
 func (s *Store) Usages() store.UsageRepo           { return usageRepo{s.pool} }
 func (s *Store) Trips() store.TripRepo             { return tripRepo{s.pool} }
 func (s *Store) Segments() store.SegmentRepo       { return segmentRepo{s.pool} }
+func (s *Store) Settings() store.SettingsRepo      { return settingsRepo{s.pool} }
 
 // mapErr 把驱动错误归一到 store 的稳定错误。
 func mapErr(err error) error {
@@ -327,4 +328,59 @@ func (r segmentRepo) ListByTrip(ctx context.Context, tripID string) ([]trip.Segm
 		out = append(out, v)
 	}
 	return out, mapErr(rows.Err())
+}
+
+// ---- settings ----
+
+type settingsRepo struct{ pool *pgxpool.Pool }
+
+func (r settingsRepo) Put(ctx context.Context, section string, valueEnc []byte) (int64, error) {
+	entry := store.SettingsEntry{Section: section, ValueEnc: valueEnc}
+	if err := entry.Validate(); err != nil {
+		return 0, err
+	}
+	var version int64
+	err := r.pool.QueryRow(ctx,
+		`INSERT INTO runtime_settings (section, value_enc, version, updated_at)
+		 VALUES ($1,$2, nextval('runtime_settings_version_seq'), now())
+		 ON CONFLICT (section) DO UPDATE SET
+		   value_enc=EXCLUDED.value_enc,
+		   version=nextval('runtime_settings_version_seq'),
+		   updated_at=now()
+		 RETURNING version`,
+		section, valueEnc).Scan(&version)
+	return version, mapErr(err)
+}
+
+func (r settingsRepo) Get(ctx context.Context, section string) (store.SettingsEntry, error) {
+	var v store.SettingsEntry
+	err := r.pool.QueryRow(ctx,
+		`SELECT section, value_enc, version, updated_at FROM runtime_settings WHERE section=$1`, section).
+		Scan(&v.Section, &v.ValueEnc, &v.Version, &v.UpdatedAt)
+	return v, mapErr(err)
+}
+
+func (r settingsRepo) List(ctx context.Context) ([]store.SettingsEntry, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT section, value_enc, version, updated_at FROM runtime_settings ORDER BY section`)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+
+	out := make([]store.SettingsEntry, 0)
+	for rows.Next() {
+		var v store.SettingsEntry
+		if err := rows.Scan(&v.Section, &v.ValueEnc, &v.Version, &v.UpdatedAt); err != nil {
+			return nil, mapErr(err)
+		}
+		out = append(out, v)
+	}
+	return out, mapErr(rows.Err())
+}
+
+func (r settingsRepo) MaxVersion(ctx context.Context) (int64, error) {
+	var v int64
+	err := r.pool.QueryRow(ctx, `SELECT COALESCE(MAX(version),0) FROM runtime_settings`).Scan(&v)
+	return v, mapErr(err)
 }

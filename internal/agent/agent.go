@@ -58,28 +58,43 @@ type Client interface {
 	Chat(ctx context.Context, req ChatRequest) (ChatResponse, error)
 }
 
+// ClientFactory 每次委派解析一次客户端，使 LLM 渠道配置可以热更新。
+type ClientFactory func() (Client, error)
+
 // Agent 实现 session.Delegator。
 type Agent struct {
-	client   Client
-	registry *tool.Registry
-	store    store.Store
-	log      *zap.Logger
-	maxSteps int
+	newClient ClientFactory
+	registry  *tool.Registry
+	store     store.Store
+	log       *zap.Logger
+	maxSteps  int
 }
 
 var _ session.Delegator = (*Agent)(nil)
 
-// New 创建后台 agent。
+// New 创建后台 agent（固定客户端）。
 func New(client Client, registry *tool.Registry, st store.Store, logger *zap.Logger) *Agent {
+	return NewWithFactory(func() (Client, error) { return client, nil }, registry, st, logger)
+}
+
+// NewWithFactory 创建后台 agent，每次委派通过工厂取客户端。
+func NewWithFactory(f ClientFactory, registry *tool.Registry, st store.Store, logger *zap.Logger) *Agent {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	return &Agent{client: client, registry: registry, store: st, log: logger, maxSteps: 4}
+	return &Agent{newClient: f, registry: registry, store: st, log: logger, maxSteps: 4}
 }
 
 // Handle 执行一次委派：LLM ↔ 工具循环，最多 maxSteps 步。
 func (a *Agent) Handle(ctx context.Context, req session.DelegationRequest) (session.DelegationResult, error) {
-	if a.client == nil {
+	if a.newClient == nil {
+		return session.DelegationResult{}, fmt.Errorf("agent: llm client 未配置")
+	}
+	client, err := a.newClient()
+	if err != nil {
+		return session.DelegationResult{}, fmt.Errorf("agent: 解析 llm 配置: %w", err)
+	}
+	if client == nil {
 		return session.DelegationResult{}, fmt.Errorf("agent: llm client 未配置")
 	}
 
@@ -95,7 +110,7 @@ func (a *Agent) Handle(ctx context.Context, req session.DelegationRequest) (sess
 	}
 
 	for step := 0; step < a.maxSteps; step++ {
-		resp, err := a.client.Chat(ctx, ChatRequest{
+		resp, err := client.Chat(ctx, ChatRequest{
 			Messages: messages,
 			Tools:    a.registry.Specs(),
 		})

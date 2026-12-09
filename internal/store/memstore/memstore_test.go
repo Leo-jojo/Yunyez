@@ -236,3 +236,53 @@ func TestTripEnd(t *testing.T) {
 		t.Fatalf("未命中应返回 ErrNotFound，实际 %v", err)
 	}
 }
+
+func TestSettingsRepo(t *testing.T) {
+	ctx := context.Background()
+	repo := New().Settings()
+
+	if _, err := repo.MaxVersion(ctx); err != nil {
+		t.Fatalf("MaxVersion: %v", err)
+	}
+	v1, err := repo.Put(ctx, "live", []byte("cipher-1"))
+	if err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	v2, err := repo.Put(ctx, "live", []byte("cipher-2"))
+	if err != nil {
+		t.Fatalf("Put 2: %v", err)
+	}
+	if v2 <= v1 {
+		t.Fatalf("版本应递增：%d → %d", v1, v2)
+	}
+
+	got, err := repo.Get(ctx, "live")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if string(got.ValueEnc) != "cipher-2" || got.Version != v2 {
+		t.Fatalf("Get = %+v", got)
+	}
+
+	if _, err := repo.Put(ctx, "", []byte("x")); err == nil {
+		t.Fatal("空 section 应报错")
+	}
+	if _, err := repo.Put(ctx, "live", nil); err == nil {
+		t.Fatal("空密文应报错")
+	}
+	if _, err := repo.Get(ctx, "missing"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("未命中应返回 ErrNotFound，实际 %v", err)
+	}
+
+	list, err := repo.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("List = %d，want 1", len(list))
+	}
+
+	if mv, _ := repo.MaxVersion(ctx); mv != v2 {
+		t.Fatalf("MaxVersion = %d，want %d", mv, v2)
+	}
+}

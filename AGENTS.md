@@ -57,16 +57,18 @@ Yunyez 是一台"旅途同伴"设备的服务端：用户边走边和它说话�
 |---|---|---|
 | `cmd/harness` | 服务端装配与生命周期 | 业务逻辑 |
 | `cmd/simdevice` | PC 模拟设备（file 模式；live 待真机） | 服务端逻辑 |
+| `cmd/ctl` | 运行时配置写入与查看（唯一写入口） | 业务逻辑 |
 | `internal/gateway` | gRPC 接入、会话管理、出站队列、trip 生命周期 | 对话语义、供应商协议 |
 | `internal/session` | 状态机、转写落库、委派账本、打断、设备工具往返 | 直接调供应商、拼 prompt |
-| `internal/engine` | 前台引擎接口；`fake`、`qwenlive` | 决定工具是否执行 |
+| `internal/engine` | 前台引擎接口 + `Provider`；`fake`、`qwenlive` | 决定工具是否执行 |
 | `internal/agent` | 委派上下文、LLM ↔ 工具循环、OpenAI 兼容客户端 | 拥有前台对话上下文 |
 | `internal/tool` | 工具注册、内置工具（mark_moment/stop_capture/get_trip_status） | 拼 prompt、决定调用时机 |
 | `internal/trip` | 领域类型与不变量 | 任何 IO |
 | `internal/store` | repo 接口、memstore、Postgres + 内嵌迁移 | 业务规则 |
+| `internal/settings` | 运行时配置：加密、快照、热更新、兜底 | 决定业务行为 |
 | `internal/obs` | 日志、PCM 录制 | 参与决策 |
 
-依赖方向：`cmd → gateway/session/engine/agent/tool/store`；`session → engine/agent/tool/store`；`trip` 不依赖任何包。**任何包不得有包级可变全局状态**，依赖在 `cmd` 构造并注入。
+依赖方向：`cmd → gateway/session/engine/agent/tool/store/settings`；`session → engine/agent/tool/store`；`gateway → engine`（只用 `Provider` 接口）；`trip` 不依赖任何包。**任何包不得有包级可变全局状态**，依赖在 `cmd` 构造并注入。
 
 ## 命令
 
@@ -81,11 +83,24 @@ make db-up        # docker compose up -d postgres
 YUNYEZ_TEST_POSTGRES_DSN='<dsn>' go test ./internal/store/postgres/... -v
 ```
 
-## 配置
+## 配置（ADR-010）
 
-- 文件：`configs/harness.yaml`；可用 `YUNYEZ_CONFIG` 指到别处。
-- 环境变量覆盖：`YUNYEZ_<SECTION>_<KEY>`，例如 `YUNYEZ_SESSION_ENGINE`、`YUNYEZ_LIVE_API_KEY`、`YUNYEZ_AGENT_API_KEY`、`YUNYEZ_STORE_DRIVER`。
-- 密钥只放环境变量或本地 `configs/*.local.yaml`（已 gitignore）。
+分两层，不可互相替代：
+
+| 层 | 内容 | 位置 | 变更方式 |
+|---|---|---|---|
+| 引导 | 监听地址、日志、store 驱动/DSN、设备令牌、**主密钥** | `configs/harness.yaml` + `YUNYEZ_*` 环境变量 | 改文件 + 重启 |
+| 运行时 | 渠道 `base_url`/`workspace_id`/`region`/`api_key`/`model`/`voice`/`instructions`、工具开关 | 数据库 `runtime_settings`（加密） | `cmd/ctl` 写入，harness 轮询热加载 |
+
+优先级：**数据库 > 引导兜底**。
+
+硬规则：
+
+- 新增渠道/模型/密钥类配置，**一律走 `internal/settings` + `runtime_settings`**，不要再往 YAML 加。
+- 只有"连上数据库之前就必须知道"或"数据库挂了还得能用"的值，才允许进 YAML。
+- 密钥加密入库（AES-256-GCM，AAD 绑定 section），主密钥来自 `YUNYEZ_SECRETS_MASTER_KEY`，**绝不入库、绝不写日志**。
+- 运行时配置的生效粒度是**会话**：`engine.Provider` 在 `Open` 时取快照，不得在会话中途切换渠道。
+- 写入入口只有 `cmd/ctl`，禁止手写 SQL 塞明文。
 
 ## 编码约定
 

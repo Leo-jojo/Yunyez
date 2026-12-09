@@ -33,6 +33,15 @@ type Config struct {
 	Agent   Agent   `mapstructure:"agent"`
 	Store   Store   `mapstructure:"store"`
 	Obs     Obs     `mapstructure:"obs"`
+	Secrets Secrets `mapstructure:"secrets"`
+}
+
+// Secrets 是运行时配置的引导参数（只在文件/环境变量里，不进数据库）。
+type Secrets struct {
+	// MasterKey 用于解密数据库中的渠道配置；base64(32B) 或 64 位 hex。
+	MasterKey string `mapstructure:"master_key"`
+	// RefreshInterval 是运行时配置的轮询间隔。
+	RefreshInterval time.Duration `mapstructure:"refresh_interval"`
 }
 
 // App 是应用级信息。
@@ -54,17 +63,21 @@ type Session struct {
 	BackendTimeout time.Duration `mapstructure:"backend_timeout"`
 }
 
-// Live 是前台语音模型（Qwen-Audio-Live）配置。
+// Live 是前台语音模型（Qwen-Audio-Live）的**兜底**配置。
+//
+// 正常情况下这些值来自数据库（runtime_settings.live），这里的值只在
+// 数据库不可用或尚未初始化时生效。
 type Live struct {
 	WorkspaceID   string `mapstructure:"workspace_id"`
 	Region        string `mapstructure:"region"`
+	Endpoint      string `mapstructure:"endpoint"` // 私有网关；留空则用官方端点
 	APIKey        string `mapstructure:"api_key"`
 	FrontendModel string `mapstructure:"frontend_model"`
 	Voice         string `mapstructure:"voice"`
 	Instructions  string `mapstructure:"instructions"`
 }
 
-// Agent 是后台大脑（LLM）配置。
+// Agent 是后台大脑（LLM）的**兜底**配置。
 type Agent struct {
 	BaseURL string `mapstructure:"base_url"`
 	APIKey  string `mapstructure:"api_key"`
@@ -115,6 +128,8 @@ func Load(path string) (*Config, error) {
 		"agent.base_url",
 		"agent.api_key",
 		"agent.model",
+		"secrets.master_key",
+		"secrets.refresh_interval",
 		"store.driver",
 		"store.postgres_dsn",
 		"obs.log_level",
@@ -216,4 +231,5 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("store.postgres_dsn", "postgres://postgres:root@127.0.0.1:5432/yunyez?sslmode=disable")
 	v.SetDefault("obs.log_level", "info")
 	v.SetDefault("obs.record_dir", "storage/rec")
+	v.SetDefault("secrets.refresh_interval", "5s")
 }
