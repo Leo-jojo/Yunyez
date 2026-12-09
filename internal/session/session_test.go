@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"yunyez/internal/engine"
 	"yunyez/internal/engine/fake"
+	"yunyez/internal/obs/rec"
 	"yunyez/internal/store"
 	"yunyez/internal/store/memstore"
 	"yunyez/internal/trip"
@@ -81,14 +83,22 @@ func (r *recorder) transcriptCount() int {
 }
 
 func newRuntime(t *testing.T) (*Runtime, *recorder, *memstore.Store) {
+	return newRuntimeWith(t, nil)
+}
+
+func newRuntimeWith(t *testing.T, mutate func(*Config)) (*Runtime, *recorder, *memstore.Store) {
 	t.Helper()
 	st := memstore.New()
 	rec := &recorder{}
-	r, err := New(context.Background(), Config{
+	cfg := Config{
 		SessionID:  "s-1",
 		DeviceID:   "dev-1",
 		EngineName: "fake",
-	}, fake.New(), rec, st, zap.NewNop())
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	r, err := New(context.Background(), cfg, fake.New(), rec, st, zap.NewNop())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -107,7 +117,7 @@ func TestHappyPath(t *testing.T) {
 	}
 
 	for i := 0; i < 2; i++ {
-		if err := r.SendAudio(ctx, make([]byte, 3200), time.Now()); err != nil {
+		if err := r.SendAudio(ctx, make([]byte, 3200), time.Now(), "turn-1"); err != nil {
 			t.Fatalf("SendAudio: %v", err)
 		}
 	}
@@ -227,7 +237,7 @@ func TestClosedRejectsOperations(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	if err := r.SendAudio(ctx, []byte{1}, time.Now()); !errors.Is(err, ErrClosed) {
+	if err := r.SendAudio(ctx, []byte{1}, time.Now(), "turn-1"); !errors.Is(err, ErrClosed) {
 		t.Errorf("SendAudio err = %v，want ErrClosed", err)
 	}
 	if err := r.EndOfInput(ctx, "t"); !errors.Is(err, ErrClosed) {
@@ -325,7 +335,7 @@ func TestConcurrentSinkAndDevice(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			_ = r.SendAudio(ctx, make([]byte, 160), time.Now())
+			_ = r.SendAudio(ctx, make([]byte, 160), time.Now(), "")
 			_ = r.Snapshot()
 		}()
 	}
@@ -341,4 +351,93 @@ func containsState(list []State, want State) bool {
 		}
 	}
 	return false
+}
+
+type rejectDelegationHook struct{}
+
+func (rejectDelegationHook) BeforeDelegation(context.Context, *engine.Delegation) error {
+	return errors.New("权限不足")
+}
+func (rejectDelegationHook) BeforeSpeak(context.Context, engine.Transcript) error { return nil }
+
+type rejectSpeakHook struct{}
+
+func (rejectSpeakHook) BeforeDelegation(context.Context, *engine.Delegation) error { return nil }
+func (rejectSpeakHook) BeforeSpeak(context.Context, engine.Transcript) error {
+	return errors.New("内容安全拒绝")
+}
+
+func TestHookRejectsDelegation(t *testing.T) {
+	r, _, st := newRuntimeWith(t, func(c *Config) { c.Hooks = []Hook{rejectDelegationHook{}} })
+	ctx := context.Background()
+
+	r.OnDelegation(engine.Delegation{ID: "d-1", Summary: "标记地点"})
+
+	list, err := st.Delegations().ListBySession(ctx, "s-1")
+	if err != nil {
+		t.Fatalf("ListBySession: %v", err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("被 Hook 拒绝的委派不应落库，实际 %d", len(list))
+	}
+}
+
+func TestHookRejectsSpeak(t *testing.T) {
+	r, rec, st := newRuntimeWith(t, func(c *Config) { c.Hooks = []Hook{rejectSpeakHook{}} })
+	ctx := context.Background()
+
+	if err := r.SendAudio(ctx, make([]byte, 3200), time.Now(), "turn-1"); err != nil {
+		t.Fatalf("SendAudio: %v", err)
+	}
+	if err := r.EndOfInput(ctx, "turn-1"); err != nil {
+		t.Fatalf("EndOfInput: %v", err)
+	}
+
+	list, _ := st.Transcripts().ListBySession(ctx, "s-1")
+	if len(list) != 2 {
+		t.Fatalf("转写仍应落库（2 条），实际 %d", len(list))
+	}
+	if got := rec.transcriptCount(); got != 1 {
+		t.Fatalf("助手转写应被拦截，实际转发 %d 条", got)
+	}
+	if got := rec.audioCount(); got != 0 {
+		t.Fatalf("助手音频应被拦截，实际转发 %d 段", got)
+	}
+}
+
+func TestRecorderWritesPCM(t *testing.T) {
+	dir := t.TempDir()
+	recorder, err := rec.New(dir)
+	if err != nil {
+		t.Fatalf("rec.New: %v", err)
+	}
+	r, _, _ := newRuntimeWith(t, func(c *Config) { c.Recorder = recorder })
+	ctx := context.Background()
+
+	for i := 0; i < 2; i++ {
+		if err := r.SendAudio(ctx, make([]byte, 3200), time.Now(), "turn-1"); err != nil {
+			t.Fatalf("SendAudio: %v", err)
+		}
+	}
+	if err := r.EndOfInput(ctx, "turn-1"); err != nil {
+		t.Fatalf("EndOfInput: %v", err)
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatalf("recorder.Close: %v", err)
+	}
+
+	in, err := os.ReadFile(recorder.Path("s-1", "turn-1", "in"))
+	if err != nil {
+		t.Fatalf("read in: %v", err)
+	}
+	if len(in) != 6400 {
+		t.Errorf("输入录制 = %d 字节，want 6400", len(in))
+	}
+	out, err := os.ReadFile(recorder.Path("s-1", "turn-1", "out"))
+	if err != nil {
+		t.Fatalf("read out: %v", err)
+	}
+	if len(out) != 14400 {
+		t.Errorf("输出录制 = %d 字节，want 14400", len(out))
+	}
 }

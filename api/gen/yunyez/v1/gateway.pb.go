@@ -141,6 +141,7 @@ const (
 	Status_STATE_THINKING    Status_State = 3
 	Status_STATE_SPEAKING    Status_State = 4
 	Status_STATE_IDLE        Status_State = 5
+	Status_STATE_CLOSED      Status_State = 6
 )
 
 // Enum value maps for Status_State.
@@ -152,6 +153,7 @@ var (
 		3: "STATE_THINKING",
 		4: "STATE_SPEAKING",
 		5: "STATE_IDLE",
+		6: "STATE_CLOSED",
 	}
 	Status_State_value = map[string]int32{
 		"STATE_UNSPECIFIED": 0,
@@ -160,6 +162,7 @@ var (
 		"STATE_THINKING":    3,
 		"STATE_SPEAKING":    4,
 		"STATE_IDLE":        5,
+		"STATE_CLOSED":      6,
 	}
 )
 
@@ -457,6 +460,7 @@ type AudioFrame struct {
 	Pcm           []byte                 `protobuf:"bytes,1,opt,name=pcm,proto3" json:"pcm,omitempty"`                                          // s16le、单声道、16kHz
 	Seq           uint32                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`                                         // 单调递增；下行用于丢帧与截断
 	CapturedAtMs  int64                  `protobuf:"varint,3,opt,name=captured_at_ms,json=capturedAtMs,proto3" json:"captured_at_ms,omitempty"` // 设备采集时刻（单调时钟）
+	TurnId        string                 `protobuf:"bytes,4,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`                      // 设备侧本轮 ID；与 END_OF_INPUT 一致，用于录制与转写归属
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -510,6 +514,13 @@ func (x *AudioFrame) GetCapturedAtMs() int64 {
 		return x.CapturedAtMs
 	}
 	return 0
+}
+
+func (x *AudioFrame) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
 }
 
 // Control 是设备侧的控制指令。
@@ -1188,12 +1199,13 @@ const file_yunyez_v1_gateway_proto_rawDesc = "" +
 	"inputAudio\x12\x16\n" +
 	"\x06locale\x18\x04 \x01(\tR\x06locale\x12\"\n" +
 	"\rstarted_at_ms\x18\x05 \x01(\x03R\vstartedAtMs\x12\x14\n" +
-	"\x05token\x18\x06 \x01(\tR\x05token\"V\n" +
+	"\x05token\x18\x06 \x01(\tR\x05token\"o\n" +
 	"\n" +
 	"AudioFrame\x12\x10\n" +
 	"\x03pcm\x18\x01 \x01(\fR\x03pcm\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\rR\x03seq\x12$\n" +
-	"\x0ecaptured_at_ms\x18\x03 \x01(\x03R\fcapturedAtMs\"\xbf\x01\n" +
+	"\x0ecaptured_at_ms\x18\x03 \x01(\x03R\fcapturedAtMs\x12\x17\n" +
+	"\aturn_id\x18\x04 \x01(\tR\x06turnId\"\xbf\x01\n" +
 	"\aControl\x124\n" +
 	"\acommand\x18\x01 \x01(\x0e2\x1a.yunyez.v1.Control.CommandR\acommand\x12\x17\n" +
 	"\aturn_id\x18\x02 \x01(\tR\x06turnId\"e\n" +
@@ -1242,9 +1254,9 @@ const file_yunyez_v1_gateway_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
 	"\targs_json\x18\x03 \x01(\tR\bargsJson\x12\x1d\n" +
 	"\n" +
-	"timeout_ms\x18\x04 \x01(\x05R\ttimeoutMs\"\xbb\x01\n" +
+	"timeout_ms\x18\x04 \x01(\x05R\ttimeoutMs\"\xcd\x01\n" +
 	"\x06Status\x12-\n" +
-	"\x05state\x18\x01 \x01(\x0e2\x17.yunyez.v1.Status.StateR\x05state\"\x81\x01\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x17.yunyez.v1.Status.StateR\x05state\"\x93\x01\n" +
 	"\x05State\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10STATE_CONNECTING\x10\x01\x12\x13\n" +
@@ -1252,7 +1264,8 @@ const file_yunyez_v1_gateway_proto_rawDesc = "" +
 	"\x0eSTATE_THINKING\x10\x03\x12\x12\n" +
 	"\x0eSTATE_SPEAKING\x10\x04\x12\x0e\n" +
 	"\n" +
-	"STATE_IDLE\x10\x05\"W\n" +
+	"STATE_IDLE\x10\x05\x12\x10\n" +
+	"\fSTATE_CLOSED\x10\x06\"W\n" +
 	"\x05Usage\x12'\n" +
 	"\x0fsession_seconds\x18\x01 \x01(\x03R\x0esessionSeconds\x12%\n" +
 	"\x0ebackend_tokens\x18\x02 \x01(\x03R\rbackendTokens\"S\n" +

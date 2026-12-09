@@ -24,6 +24,12 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Server.GRPCAddr != ":9090" {
 		t.Errorf("grpc_addr = %q, want :9090", cfg.Server.GRPCAddr)
 	}
+	if cfg.Server.DeviceToken != "dev-token" {
+		t.Errorf("device_token = %q, want dev-token", cfg.Server.DeviceToken)
+	}
+	if cfg.Store.Driver != "memory" {
+		t.Errorf("store.driver = %q, want memory", cfg.Store.Driver)
+	}
 	if cfg.Session.Engine != "fake" {
 		t.Errorf("engine = %q, want fake", cfg.Session.Engine)
 	}
@@ -65,6 +71,13 @@ session:
 `))
 	if err == nil {
 		t.Fatal("期望校验失败，实际通过")
+	}
+}
+
+func TestPostgresDriverRequiresDSN(t *testing.T) {
+	_, err := Load(writeConfig(t, "app:\n  name: test\nstore:\n  driver: postgres\n  postgres_dsn: \"\"\n"))
+	if err == nil {
+		t.Fatal("postgres 驱动缺少 DSN 应报错")
 	}
 }
 

@@ -67,31 +67,31 @@
   - 事件分发、turn 管理、时延打点（t0–t5 先打 t1/t2/t3/t4）
   - 打断：收到 INTERRUPT 立即停转发 + 标记 interrupted（此时无委派）
   - DoD：状态转换单测（含非法转换）；并发打断测试 `-race` 通过
-- [ ] **M1-6 gateway**
+- [x] **M1-6 gateway** ✅ bufconn 端到端 + 鉴权/重复会话测试
   - gRPC 服务、单流单会话、`device_id` 从 metadata 取 token 校验（M1 用静态 token 表）
   - 帧序号校验（乱序/重复丢帧计数）、背压（channel 满则丢并计数，不阻塞）
   - DoD：集成测试：fake 客户端跑通一次会话；短包/空包不 panic
-- [ ] **M1-7 cmd/harness 装配**
+- [x] **M1-7 cmd/harness 装配** ✅ store 可选 memory/postgres，优雅关闭
   - 构造 config/log/store/engine/session/gateway；优雅关闭（SIGTERM → 关闭所有会话）
   - DoD：启动后 `grpcurl` 可连接；关闭不留 goroutine（`goleak` 或手动检查）
-- [ ] **M1-8 cmd/simdevice**
+- [x] **M1-8 cmd/simdevice** ✅ file 模式完成；live 模式留真机阶段
   - malgo 采集（16k mono s16）+ 播放（24k）
   - 本地能量 VAD（阈值可配、闭口 600ms）+ 键盘：`空格=push-to-talk`、`i=打断`、`q=退出`
   - 打印转写与状态；显示 RTT
   - DoD：戴耳机说一句，设备播放提示音；日志能看到 t1/t2/t3/t4
-- [ ] **M1-9 端到端联调**
+- [x] **M1-9 端到端联调** ✅ 证据见 [m1-acceptance.md](m1-acceptance.md)
   - 说话 → fake 回显 → 播放 → 转写落库 → `psql` 可查
   - DoD：一次会话产生 sessions/transcripts 两条记录，turn_id 关联正确
-- [ ] **M1-10 录制文件**
+- [x] **M1-10 录制文件** ✅ `storage/rec/<session>/<turn>_{in,out}.pcm`
   - 输入 PCM、输出 PCM 按 `storage/rec/{session_id}/{turn_id}_{in|out}.pcm` 落文件
   - DoD：能用 ffplay 回放；录制不影响时延（异步写）
 
-- [ ] **M1-11 Sink 装饰器与 Hook 骨架（不引入拦截器链）**
+- [x] **M1-11 Sink 装饰器与 Hook 骨架（不引入拦截器链）** ✅ Hook + 录制完成；Sink 装饰器按 ADR-009 延后到有第二个消费者时
   - Sink 装饰器：`obs.WithLatency`、`store.WithPersist`、`gateway.ForwardToDevice`，在 `cmd/harness` 里显式装配
   - Hook 接口：`BeforeDelegation`（可拒绝）、`BeforeSpeak`（可改写），在 `session` 里直接调用
   - DoD：加一个装饰器不需要改 `session`；Hook 未实现时为零开销（nil 判断）；单测覆盖"装饰器顺序不同，行为可预期"
 
-**M1 出口**：`make run-harness` + `make run-sim`，对麦克风说话，设备播放提示音，库里出现转写；`go test ./... -race` 通过。
+**M1 出口**：已达成（fake 引擎 + 文件模式模拟设备）。`make test -race` 全绿，进程级闭环见 [m1-acceptance.md](m1-acceptance.md)。真实麦克风与真机音频留到真机阶段。
 
 ---
 

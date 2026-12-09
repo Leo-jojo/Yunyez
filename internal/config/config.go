@@ -43,7 +43,8 @@ type App struct {
 
 // Server 是 gRPC 服务端配置。
 type Server struct {
-	GRPCAddr string `mapstructure:"grpc_addr"`
+	GRPCAddr    string `mapstructure:"grpc_addr"`
+	DeviceToken string `mapstructure:"device_token"`
 }
 
 // Session 是会话运行时配置。
@@ -72,6 +73,7 @@ type Agent struct {
 
 // Store 是持久化配置。
 type Store struct {
+	Driver      string `mapstructure:"driver"` // memory | postgres
 	PostgresDSN string `mapstructure:"postgres_dsn"`
 }
 
@@ -101,6 +103,7 @@ func Load(path string) (*Config, error) {
 	// AutomaticEnv 不会自动作用于 Unmarshal 的已知键，这里显式绑定需要被覆盖的键。
 	for _, key := range []string{
 		"server.grpc_addr",
+		"server.device_token",
 		"session.engine",
 		"session.idle_timeout",
 		"session.backend_timeout",
@@ -112,6 +115,7 @@ func Load(path string) (*Config, error) {
 		"agent.base_url",
 		"agent.api_key",
 		"agent.model",
+		"store.driver",
 		"store.postgres_dsn",
 		"obs.log_level",
 		"obs.record_dir",
@@ -152,8 +156,14 @@ func (c *Config) Validate() error {
 	if c.Session.BackendTimeout <= 0 {
 		return fmt.Errorf("session.backend_timeout 必须大于 0")
 	}
-	if c.Store.PostgresDSN == "" {
-		return fmt.Errorf("store.postgres_dsn 不能为空")
+	switch c.Store.Driver {
+	case "memory":
+	case "postgres":
+		if c.Store.PostgresDSN == "" {
+			return fmt.Errorf("store.driver=postgres 时 store.postgres_dsn 必填")
+		}
+	default:
+		return fmt.Errorf("store.driver 必须是 memory 或 postgres，当前为 %q", c.Store.Driver)
 	}
 	switch strings.ToLower(c.Obs.LogLevel) {
 	case "debug", "info", "warn", "error":
@@ -193,6 +203,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("app.name", "yunyez")
 	v.SetDefault("app.env", "dev")
 	v.SetDefault("server.grpc_addr", ":9090")
+	v.SetDefault("server.device_token", "dev-token")
 	v.SetDefault("session.engine", "fake")
 	v.SetDefault("session.idle_timeout", "180s")
 	v.SetDefault("session.backend_timeout", "10s")
@@ -201,6 +212,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("live.voice", "yunshu")
 	v.SetDefault("agent.base_url", "https://dashscope.aliyuncs.com/compatible-mode/v1")
 	v.SetDefault("agent.model", "qwen-plus")
+	v.SetDefault("store.driver", "memory")
 	v.SetDefault("store.postgres_dsn", "postgres://postgres:root@127.0.0.1:5432/yunyez?sslmode=disable")
 	v.SetDefault("obs.log_level", "info")
 	v.SetDefault("obs.record_dir", "storage/rec")

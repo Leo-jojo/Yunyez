@@ -36,3 +36,6 @@ configs/**/*.local.yaml
 # docker 配置相关文件-没必要藏着
 # docker/docker-compose.yml
 # docker/init-emqx.sh
+
+# 本地构建产物
+bin/

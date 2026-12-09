@@ -8,6 +8,7 @@ app:
 
 server:
   grpc_addr: ":9090"
+  device_token: "dev-token"   # M1 静态令牌；生产换成按设备签发
 
 session:
   engine: fake            # fake | qwenlive
@@ -31,6 +32,7 @@ agent:
   model: "qwen-plus"
 
 store:
+  driver: memory            # memory | postgres
   postgres_dsn: "postgres://postgres:root@127.0.0.1:5432/yunyez?sslmode=disable"
 
 obs:

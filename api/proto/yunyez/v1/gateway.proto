@@ -52,6 +52,7 @@ message AudioFrame {
   bytes pcm = 1;            // s16le、单声道、16kHz
   uint32 seq = 2;           // 单调递增；下行用于丢帧与截断
   int64 captured_at_ms = 3; // 设备采集时刻（单调时钟）
+  string turn_id = 4;       // 设备侧本轮 ID；与 END_OF_INPUT 一致，用于录制与转写归属
 }
 
 // Control 是设备侧的控制指令。
@@ -125,6 +126,7 @@ message Status {
     STATE_THINKING = 3;
     STATE_SPEAKING = 4;
     STATE_IDLE = 5;
+    STATE_CLOSED = 6;
   }
   State state = 1;
 }

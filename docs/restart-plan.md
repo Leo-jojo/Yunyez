@@ -304,6 +304,7 @@ message AudioFrame {
   bytes pcm = 1;                // s16le, 16k, mono
   uint32 seq = 2;               // 单调递增
   int64  captured_at_ms = 3;
+  string turn_id = 4;           // 设备侧本轮 ID；与 END_OF_INPUT 一致
 }
 
 message Control {
@@ -358,7 +359,7 @@ message ToolCall {
 }
 
 message Status {
-  enum State { CONNECTING = 0; LISTENING = 1; THINKING = 2; SPEAKING = 3; IDLE = 4; }
+  enum State { CONNECTING = 0; LISTENING = 1; THINKING = 2; SPEAKING = 3; IDLE = 4; CLOSED = 5; }
   State state = 1;
 }
 

@@ -52,6 +52,19 @@ type Transport interface {
 	SendError(code, message string) error
 }
 
+// Recorder 把上下行 PCM 落盘（由 obs/rec 实现）。
+type Recorder interface {
+	Write(sessionID, turnID, kind string, pcm []byte) error
+}
+
+// Hook 是显式的横切挂载点（ADR-009）：返回错误即拒绝该动作。
+//
+// BeforeDelegation 可拒绝委派（限额/权限）；BeforeSpeak 可拒绝播报（内容安全）。
+type Hook interface {
+	BeforeDelegation(ctx context.Context, d *engine.Delegation) error
+	BeforeSpeak(ctx context.Context, t engine.Transcript) error
+}
+
 // Config 是开启一场会话的参数。
 type Config struct {
 	SessionID  string
@@ -61,6 +74,8 @@ type Config struct {
 	Output     engine.AudioSpec
 	Locale     string
 	Facts      engine.Facts
+	Recorder   Recorder
+	Hooks      []Hook
 }
 
 // Timings 是服务端可测的时延点。
@@ -94,6 +109,7 @@ type Runtime struct {
 	state       State
 	turnID      string
 	interrupted bool
+	blockSpeak  bool
 	closed      bool
 	timings     Timings
 }
@@ -184,11 +200,14 @@ func (r *Runtime) Snapshot() Snapshot {
 }
 
 // SendAudio 把设备音频转交引擎；用户再次开口会从 SPEAKING 回到 LISTENING。
-func (r *Runtime) SendAudio(ctx context.Context, pcm []byte, at time.Time) error {
+func (r *Runtime) SendAudio(ctx context.Context, pcm []byte, at time.Time, turnID string) error {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
 		return ErrClosed
+	}
+	if turnID != "" {
+		r.turnID = turnID
 	}
 	r.mu.Unlock()
 
@@ -198,6 +217,7 @@ func (r *Runtime) SendAudio(ctx context.Context, pcm []byte, at time.Time) error
 	if err := r.es.SendAudio(ctx, pcm, at); err != nil {
 		return err
 	}
+	r.record("in", pcm)
 	r.transition(StateListening)
 	return nil
 }
@@ -210,10 +230,16 @@ func (r *Runtime) EndOfInput(ctx context.Context, turnID string) error {
 		return ErrClosed
 	}
 	if turnID == "" {
-		turnID = uuid.NewString()
+		r.mu.Lock()
+		turnID = r.turnID
+		r.mu.Unlock()
+		if turnID == "" {
+			turnID = uuid.NewString()
+		}
 	}
 	r.turnID = turnID
 	r.interrupted = false
+	r.blockSpeak = false
 	r.timings.EndOfInputAt = time.Now()
 	r.mu.Unlock()
 
@@ -292,7 +318,7 @@ func (r *Runtime) OnAudio(pcm []byte, at time.Time) {
 		return
 	}
 	r.mu.Lock()
-	if r.closed || r.interrupted {
+	if r.closed || r.interrupted || r.blockSpeak {
 		r.mu.Unlock()
 		return
 	}
@@ -301,6 +327,7 @@ func (r *Runtime) OnAudio(pcm []byte, at time.Time) {
 	}
 	r.mu.Unlock()
 
+	r.record("out", pcm)
 	r.transition(StateSpeaking)
 	if err := r.tr.SendAudio(pcm, at); err != nil {
 		r.log.Warn("send audio failed", zap.Error(err))
@@ -354,8 +381,51 @@ func (r *Runtime) OnTranscript(t engine.Transcript) {
 		cancel()
 	}
 
+	if t.Kind == engine.TranscriptAssistant && t.Final && !r.allowSpeak(rec) {
+		return
+	}
+
 	if err := r.tr.SendTranscript(t); err != nil {
 		r.log.Warn("send transcript failed", zap.Error(err))
+	}
+}
+
+// allowSpeak 依次执行 Hook；任一拒绝则不允许播报。
+func (r *Runtime) allowSpeak(t trip.Transcript) bool {
+	if len(r.cfg.Hooks) == 0 {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	et := engine.Transcript{Kind: engine.TranscriptAssistant, Text: t.Text, Final: true, TurnID: t.TurnID, AudioMS: t.AudioMS, At: t.StartedAt}
+	for _, h := range r.cfg.Hooks {
+		if h == nil {
+			continue
+		}
+		if err := h.BeforeSpeak(ctx, et); err != nil {
+			r.log.Warn("speak rejected by hook", zap.Error(err), zap.String("turn_id", t.TurnID))
+			r.mu.Lock()
+			r.blockSpeak = true
+			r.mu.Unlock()
+			return false
+		}
+	}
+	return true
+}
+
+// record 写入录制文件；失败只记录，不影响主链路。
+func (r *Runtime) record(kind string, pcm []byte) {
+	if r.cfg.Recorder == nil {
+		return
+	}
+	r.mu.Lock()
+	turnID := r.turnID
+	r.mu.Unlock()
+	if turnID == "" {
+		turnID = "turn-0"
+	}
+	if err := r.cfg.Recorder.Write(r.cfg.SessionID, turnID, kind, pcm); err != nil {
+		r.log.Warn("record pcm failed", zap.String("kind", kind), zap.Error(err))
 	}
 }
 
@@ -376,6 +446,22 @@ func (r *Runtime) OnDelegation(d engine.Delegation) {
 	id := d.ID
 	if id == "" {
 		id = uuid.NewString()
+	}
+
+	if len(r.cfg.Hooks) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		dd := d
+		for _, h := range r.cfg.Hooks {
+			if h == nil {
+				continue
+			}
+			if err := h.BeforeDelegation(ctx, &dd); err != nil {
+				r.log.Warn("delegation rejected by hook", zap.Error(err), zap.String("delegation_id", id))
+				cancel()
+				return
+			}
+		}
+		cancel()
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
