@@ -54,7 +54,7 @@
   - `Trip / Track / Segment / Transcript / Moment / Place`
   - 纯类型 + 不变量校验（时间单调、segment 不重叠、transcript 必属 turn）
   - DoD：表驱动单测，覆盖边界（空 trip、乱序时间戳、跨天）
-- [ ] **M1-3 store（Postgres + 内存实现）**
+- [x] **M1-3 store（Postgres + 内存实现）** ✅ 接口/迁移/memstore 完成；Postgres 集成测试需真库（`YUNYEZ_TEST_POSTGRES_DSN`）
   - migrations：`sessions / transcripts / delegations / usage_records / trips / segments`
   - repo 接口 + pgx 实现 + `memstore`（测试用）
   - DoD：`go test` 用 memstore 全绿；迁移可从空库一次跑通

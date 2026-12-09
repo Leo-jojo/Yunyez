@@ -455,13 +455,12 @@ Yunyez/
 │   ├── agent/                # 后台大脑：上下文构造、LLM 循环、工具编排
 │   ├── tool/                 # 工具注册表、参数校验、超时、幂等
 │   ├── trip/                 # 领域模型：Trip/Track/Segment/Transcript/Moment
-│   ├── store/                # repo 接口 + Postgres 实现
+│   ├── store/                # repo 接口 + memstore + postgres（含内嵌 migrations）
 │   └── obs/                  # 日志、时延、PCM 录制、用量
 ├── configs/
 │   ├── config.yaml
 │   └── dev/
-├── sql/
-│   └── migrations/
+├── sql/                      # v0 遗留脚本，M5 删除；新迁移在 internal/store/postgres/migrations/
 ├── docs/
 │   ├── restart-plan.md       # 本文件
 │   ├── restart-todolist.md

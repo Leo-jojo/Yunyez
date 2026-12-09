@@ -1,0 +1,355 @@
+// Package memstore 是 store 的内存实现，用于单元测试与无数据库的本地运行。
+//
+// 语义与 Postgres 实现保持一致：重复主键返回 ErrDuplicate，未命中返回 ErrNotFound，
+// 返回值一律深拷贝，调用方修改不会影响已存储数据。
+package memstore
+
+import (
+	"context"
+	"sort"
+	"sync"
+	"time"
+
+	"yunyez/internal/store"
+	"yunyez/internal/trip"
+)
+
+// Store 是内存版存储。
+type Store struct {
+	mu            sync.RWMutex
+	sessions      map[string]store.SessionRecord
+	transcripts   map[string][]trip.Transcript
+	transcriptIDs map[string]struct{}
+	delegations   map[string]store.DelegationRecord
+	usages        map[string]store.UsageRecord
+	trips         map[string]trip.Trip
+	segments      map[string][]trip.Segment
+	segmentIDs    map[string]struct{}
+}
+
+var _ store.Store = (*Store)(nil)
+
+// New 创建空存储。
+func New() *Store {
+	return &Store{
+		sessions:      make(map[string]store.SessionRecord),
+		transcripts:   make(map[string][]trip.Transcript),
+		transcriptIDs: make(map[string]struct{}),
+		delegations:   make(map[string]store.DelegationRecord),
+		usages:        make(map[string]store.UsageRecord),
+		trips:         make(map[string]trip.Trip),
+		segments:      make(map[string][]trip.Segment),
+		segmentIDs:    make(map[string]struct{}),
+	}
+}
+
+func (s *Store) Sessions() store.SessionRepo       { return sessionRepo{s} }
+func (s *Store) Transcripts() store.TranscriptRepo { return transcriptRepo{s} }
+func (s *Store) Delegations() store.DelegationRepo { return delegationRepo{s} }
+func (s *Store) Usages() store.UsageRepo           { return usageRepo{s} }
+func (s *Store) Trips() store.TripRepo             { return tripRepo{s} }
+func (s *Store) Segments() store.SegmentRepo       { return segmentRepo{s} }
+
+func (s *Store) Ping(ctx context.Context) error { return nil }
+func (s *Store) Close()                         {}
+
+// ---- 深拷贝 ----
+
+func copyTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := *t
+	return &v
+}
+
+func copySession(v store.SessionRecord) store.SessionRecord {
+	v.EndedAt = copyTimePtr(v.EndedAt)
+	return v
+}
+
+func copyDelegation(v store.DelegationRecord) store.DelegationRecord {
+	v.ResolvedAt = copyTimePtr(v.ResolvedAt)
+	return v
+}
+
+func copyUsage(v store.UsageRecord) store.UsageRecord {
+	v.EndedAt = copyTimePtr(v.EndedAt)
+	return v
+}
+
+func copyTrip(v trip.Trip) trip.Trip {
+	v.EndedAt = copyTimePtr(v.EndedAt)
+	return v
+}
+
+func copySegment(v trip.Segment) trip.Segment {
+	v.EndedAt = copyTimePtr(v.EndedAt)
+	return v
+}
+
+func copyTranscript(v trip.Transcript) trip.Transcript {
+	v.EndedAt = copyTimePtr(v.EndedAt)
+	return v
+}
+
+func copyTranscripts(v []trip.Transcript) []trip.Transcript {
+	out := make([]trip.Transcript, len(v))
+	for i := range v {
+		out[i] = copyTranscript(v[i])
+	}
+	return out
+}
+
+func copySegments(v []trip.Segment) []trip.Segment {
+	out := make([]trip.Segment, len(v))
+	for i := range v {
+		out[i] = copySegment(v[i])
+	}
+	return out
+}
+
+func copyDelegations(v []store.DelegationRecord) []store.DelegationRecord {
+	out := make([]store.DelegationRecord, len(v))
+	for i := range v {
+		out[i] = copyDelegation(v[i])
+	}
+	return out
+}
+
+// ---- sessions ----
+
+type sessionRepo struct{ s *Store }
+
+func (r sessionRepo) Create(ctx context.Context, v store.SessionRecord) error {
+	if err := v.Validate(); err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.sessions[v.ID]; ok {
+		return store.ErrDuplicate
+	}
+	r.s.sessions[v.ID] = copySession(v)
+	return nil
+}
+
+func (r sessionRepo) Close(ctx context.Context, id string, endedAt time.Time) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	v, ok := r.s.sessions[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	v.EndedAt = copyTimePtr(&endedAt)
+	r.s.sessions[id] = v
+	return nil
+}
+
+func (r sessionRepo) Get(ctx context.Context, id string) (store.SessionRecord, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	v, ok := r.s.sessions[id]
+	if !ok {
+		return store.SessionRecord{}, store.ErrNotFound
+	}
+	return copySession(v), nil
+}
+
+// ---- transcripts ----
+
+type transcriptRepo struct{ s *Store }
+
+func (r transcriptRepo) Append(ctx context.Context, v trip.Transcript) error {
+	if err := v.Validate(); err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.transcriptIDs[v.ID]; ok {
+		return store.ErrDuplicate
+	}
+	r.s.transcriptIDs[v.ID] = struct{}{}
+	r.s.transcripts[v.SessionID] = append(r.s.transcripts[v.SessionID], copyTranscript(v))
+	return nil
+}
+
+func (r transcriptRepo) ListBySession(ctx context.Context, sessionID string) ([]trip.Transcript, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	v := copyTranscripts(r.s.transcripts[sessionID])
+	sort.SliceStable(v, func(i, j int) bool {
+		if v[i].StartedAt.Equal(v[j].StartedAt) {
+			return v[i].ID < v[j].ID
+		}
+		return v[i].StartedAt.Before(v[j].StartedAt)
+	})
+	return v, nil
+}
+
+// ---- delegations ----
+
+type delegationRepo struct{ s *Store }
+
+func (r delegationRepo) Create(ctx context.Context, v store.DelegationRecord) error {
+	if err := v.Validate(); err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.delegations[v.ID]; ok {
+		return store.ErrDuplicate
+	}
+	r.s.delegations[v.ID] = copyDelegation(v)
+	return nil
+}
+
+func (r delegationRepo) Resolve(ctx context.Context, id string, status store.DelegationStatus, result, errMsg string, resolvedAt time.Time, elapsedMS int64) error {
+	if status != store.DelegationResolved && status != store.DelegationFailed {
+		return store.ErrInvalid
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	v, ok := r.s.delegations[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	v.Status = status
+	v.Result = result
+	v.Error = errMsg
+	v.ResolvedAt = copyTimePtr(&resolvedAt)
+	v.ElapsedMS = elapsedMS
+	r.s.delegations[id] = v
+	return nil
+}
+
+func (r delegationRepo) Get(ctx context.Context, id string) (store.DelegationRecord, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	v, ok := r.s.delegations[id]
+	if !ok {
+		return store.DelegationRecord{}, store.ErrNotFound
+	}
+	return copyDelegation(v), nil
+}
+
+func (r delegationRepo) ListBySession(ctx context.Context, sessionID string) ([]store.DelegationRecord, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	out := make([]store.DelegationRecord, 0)
+	for _, v := range r.s.delegations {
+		if v.SessionID == sessionID {
+			out = append(out, copyDelegation(v))
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
+	return out, nil
+}
+
+// ---- usages ----
+
+type usageRepo struct{ s *Store }
+
+func (r usageRepo) Upsert(ctx context.Context, v store.UsageRecord) error {
+	if err := v.Validate(); err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.usages[v.SessionID] = copyUsage(v)
+	return nil
+}
+
+func (r usageRepo) Get(ctx context.Context, sessionID string) (store.UsageRecord, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	v, ok := r.s.usages[sessionID]
+	if !ok {
+		return store.UsageRecord{}, store.ErrNotFound
+	}
+	return copyUsage(v), nil
+}
+
+// ---- trips ----
+
+type tripRepo struct{ s *Store }
+
+func (r tripRepo) Create(ctx context.Context, v trip.Trip) error {
+	if err := v.Validate(); err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.trips[v.ID]; ok {
+		return store.ErrDuplicate
+	}
+	r.s.trips[v.ID] = copyTrip(v)
+	return nil
+}
+
+func (r tripRepo) Get(ctx context.Context, id string) (trip.Trip, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	v, ok := r.s.trips[id]
+	if !ok {
+		return trip.Trip{}, store.ErrNotFound
+	}
+	return copyTrip(v), nil
+}
+
+// ---- segments ----
+
+type segmentRepo struct{ s *Store }
+
+func (r segmentRepo) Create(ctx context.Context, v trip.Segment) error {
+	if err := v.Validate(); err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.segmentIDs[v.ID]; ok {
+		return store.ErrDuplicate
+	}
+	r.s.segmentIDs[v.ID] = struct{}{}
+	r.s.segments[v.TripID] = append(r.s.segments[v.TripID], copySegment(v))
+	return nil
+}
+
+func (r segmentRepo) Seal(ctx context.Context, id, uri string, endedAt time.Time, bytes int64) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	for tripID, list := range r.s.segments {
+		for i := range list {
+			if list[i].ID != id {
+				continue
+			}
+			list[i].URI = uri
+			list[i].EndedAt = copyTimePtr(&endedAt)
+			list[i].Bytes = bytes
+			if err := list[i].Validate(); err != nil {
+				return err
+			}
+			r.s.segments[tripID] = list
+			return nil
+		}
+	}
+	return store.ErrNotFound
+}
+
+func (r segmentRepo) ListByTrip(ctx context.Context, tripID string) ([]trip.Segment, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	v := copySegments(r.s.segments[tripID])
+	sort.SliceStable(v, func(i, j int) bool {
+		if v[i].StartedAt.Equal(v[j].StartedAt) {
+			return v[i].ID < v[j].ID
+		}
+		return v[i].StartedAt.Before(v[j].StartedAt)
+	})
+	return v, nil
+}
