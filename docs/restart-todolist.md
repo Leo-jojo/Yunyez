@@ -62,7 +62,7 @@
   - `Engine / Session / Sink`；`Capabilities` 结构
   - `fake`：收到 END_OF_INPUT 后回显一句转写 + 播放 300ms 提示音
   - DoD：单测覆盖 Open/SendAudio/Interrupt/Close；fake 不依赖任何网络
-- [ ] **M1-5 session 运行时骨架**
+- [x] **M1-5 session 运行时骨架** ✅ 状态机/转写落库/打断/结算；`-race` 覆盖并发
   - 状态机（CONNECTING→LISTENING→THINKING→SPEAKING→IDLE/CLOSED）
   - 事件分发、turn 管理、时延打点（t0–t5 先打 t1/t2/t3/t4）
   - 打断：收到 INTERRUPT 立即停转发 + 标记 interrupted（此时无委派）

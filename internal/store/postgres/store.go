@@ -120,7 +120,7 @@ func (r transcriptRepo) Append(ctx context.Context, v trip.Transcript) error {
 func (r transcriptRepo) ListBySession(ctx context.Context, sessionID string) ([]trip.Transcript, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, session_id, turn_id, segment_id, speaker, text, final, started_at, ended_at, audio_ms
-		 FROM transcripts WHERE session_id=$1 ORDER BY started_at, id`, sessionID)
+		 FROM transcripts WHERE session_id=$1 ORDER BY started_at, seq`, sessionID)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -189,7 +189,7 @@ func (r delegationRepo) Get(ctx context.Context, id string) (store.DelegationRec
 func (r delegationRepo) ListBySession(ctx context.Context, sessionID string) ([]store.DelegationRecord, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, session_id, turn_id, summary, context, status, result, error, created_at, resolved_at, elapsed_ms
-		 FROM delegations WHERE session_id=$1 ORDER BY created_at, id`, sessionID)
+		 FROM delegations WHERE session_id=$1 ORDER BY created_at, seq`, sessionID)
 	if err != nil {
 		return nil, mapErr(err)
 	}

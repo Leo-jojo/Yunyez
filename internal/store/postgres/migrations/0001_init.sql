@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE TABLE IF NOT EXISTS transcripts (
     id          TEXT PRIMARY KEY,
+    seq         BIGSERIAL NOT NULL,
     session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     turn_id     TEXT NOT NULL,
     segment_id  TEXT NOT NULL DEFAULT '',
@@ -33,10 +34,11 @@ CREATE TABLE IF NOT EXISTS transcripts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_transcripts_session_time
-    ON transcripts (session_id, started_at);
+    ON transcripts (session_id, started_at, seq);
 
 CREATE TABLE IF NOT EXISTS delegations (
     id          TEXT PRIMARY KEY,
+    seq         BIGSERIAL NOT NULL,
     session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     turn_id     TEXT NOT NULL DEFAULT '',
     summary     TEXT NOT NULL DEFAULT '',
@@ -50,7 +52,7 @@ CREATE TABLE IF NOT EXISTS delegations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_delegations_session_time
-    ON delegations (session_id, created_at);
+    ON delegations (session_id, created_at, seq);
 
 CREATE TABLE IF NOT EXISTS usage_records (
     session_id      TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,

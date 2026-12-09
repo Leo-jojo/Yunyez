@@ -20,7 +20,8 @@ type Store struct {
 	sessions      map[string]store.SessionRecord
 	transcripts   map[string][]trip.Transcript
 	transcriptIDs map[string]struct{}
-	delegations   map[string]store.DelegationRecord
+	delegations   []store.DelegationRecord
+	delegationIdx map[string]int
 	usages        map[string]store.UsageRecord
 	trips         map[string]trip.Trip
 	segments      map[string][]trip.Segment
@@ -35,7 +36,8 @@ func New() *Store {
 		sessions:      make(map[string]store.SessionRecord),
 		transcripts:   make(map[string][]trip.Transcript),
 		transcriptIDs: make(map[string]struct{}),
-		delegations:   make(map[string]store.DelegationRecord),
+		delegations:   nil,
+		delegationIdx: make(map[string]int),
 		usages:        make(map[string]store.UsageRecord),
 		trips:         make(map[string]trip.Trip),
 		segments:      make(map[string][]trip.Segment),
@@ -109,14 +111,6 @@ func copySegments(v []trip.Segment) []trip.Segment {
 	return out
 }
 
-func copyDelegations(v []store.DelegationRecord) []store.DelegationRecord {
-	out := make([]store.DelegationRecord, len(v))
-	for i := range v {
-		out[i] = copyDelegation(v[i])
-	}
-	return out
-}
-
 // ---- sessions ----
 
 type sessionRepo struct{ s *Store }
@@ -178,10 +172,8 @@ func (r transcriptRepo) ListBySession(ctx context.Context, sessionID string) ([]
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
 	v := copyTranscripts(r.s.transcripts[sessionID])
+	// 同刻事件保留插入序；不能拿随机 ID 当 tiebreak。
 	sort.SliceStable(v, func(i, j int) bool {
-		if v[i].StartedAt.Equal(v[j].StartedAt) {
-			return v[i].ID < v[j].ID
-		}
 		return v[i].StartedAt.Before(v[j].StartedAt)
 	})
 	return v, nil
@@ -197,10 +189,11 @@ func (r delegationRepo) Create(ctx context.Context, v store.DelegationRecord) er
 	}
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
-	if _, ok := r.s.delegations[v.ID]; ok {
+	if _, ok := r.s.delegationIdx[v.ID]; ok {
 		return store.ErrDuplicate
 	}
-	r.s.delegations[v.ID] = copyDelegation(v)
+	r.s.delegations = append(r.s.delegations, copyDelegation(v))
+	r.s.delegationIdx[v.ID] = len(r.s.delegations) - 1
 	return nil
 }
 
@@ -210,27 +203,28 @@ func (r delegationRepo) Resolve(ctx context.Context, id string, status store.Del
 	}
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
-	v, ok := r.s.delegations[id]
+	idx, ok := r.s.delegationIdx[id]
 	if !ok {
 		return store.ErrNotFound
 	}
+	v := r.s.delegations[idx]
 	v.Status = status
 	v.Result = result
 	v.Error = errMsg
 	v.ResolvedAt = copyTimePtr(&resolvedAt)
 	v.ElapsedMS = elapsedMS
-	r.s.delegations[id] = v
+	r.s.delegations[idx] = v
 	return nil
 }
 
 func (r delegationRepo) Get(ctx context.Context, id string) (store.DelegationRecord, error) {
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
-	v, ok := r.s.delegations[id]
+	idx, ok := r.s.delegationIdx[id]
 	if !ok {
 		return store.DelegationRecord{}, store.ErrNotFound
 	}
-	return copyDelegation(v), nil
+	return copyDelegation(r.s.delegations[idx]), nil
 }
 
 func (r delegationRepo) ListBySession(ctx context.Context, sessionID string) ([]store.DelegationRecord, error) {
@@ -242,10 +236,8 @@ func (r delegationRepo) ListBySession(ctx context.Context, sessionID string) ([]
 			out = append(out, copyDelegation(v))
 		}
 	}
+	// 同刻事件保留插入序。
 	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].ID < out[j].ID
-		}
 		return out[i].CreatedAt.Before(out[j].CreatedAt)
 	})
 	return out, nil
@@ -346,9 +338,6 @@ func (r segmentRepo) ListByTrip(ctx context.Context, tripID string) ([]trip.Segm
 	defer r.s.mu.RUnlock()
 	v := copySegments(r.s.segments[tripID])
 	sort.SliceStable(v, func(i, j int) bool {
-		if v[i].StartedAt.Equal(v[j].StartedAt) {
-			return v[i].ID < v[j].ID
-		}
 		return v[i].StartedAt.Before(v[j].StartedAt)
 	})
 	return v, nil
