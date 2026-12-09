@@ -50,7 +50,7 @@
   - 按 plan 4.1 写 `api/proto/yunyez/v1/gateway.proto`
   - 加 `option` 版本说明与字段注释；禁止在 M1 中途加字段
   - DoD：`buf lint` 通过；`make proto` 生成；`grpcurl` 能列出 service
-- [ ] **M1-2 trip 领域类型**
+- [x] **M1-2 trip 领域类型** ✅ 含不变量校验与表驱动单测
   - `Trip / Track / Segment / Transcript / Moment / Place`
   - 纯类型 + 不变量校验（时间单调、segment 不重叠、transcript 必属 turn）
   - DoD：表驱动单测，覆盖边界（空 trip、乱序时间戳、跨天）
@@ -58,7 +58,7 @@
   - migrations：`sessions / transcripts / delegations / usage_records / trips / segments`
   - repo 接口 + pgx 实现 + `memstore`（测试用）
   - DoD：`go test` 用 memstore 全绿；迁移可从空库一次跑通
-- [ ] **M1-4 engine 接口 + fake 引擎**
+- [x] **M1-4 engine 接口 + fake 引擎** ✅ 含 `CommitInput`（轮次语义）与合同测试
   - `Engine / Session / Sink`；`Capabilities` 结构
   - `fake`：收到 END_OF_INPUT 后回显一句转写 + 播放 300ms 提示音
   - DoD：单测覆盖 Open/SendAudio/Interrupt/Close；fake 不依赖任何网络

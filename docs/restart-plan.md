@@ -197,8 +197,9 @@ type Engine interface {
 }
 
 type Session interface {
-    Capabilities() Capabilities           // 是否支持全双工/打断/委派/转写
+    Capabilities() Capabilities           // 全双工/打断/委派/转写/手动提交
     SendAudio(ctx context.Context, pcm []byte, at time.Time) error
+    CommitInput(ctx context.Context, turnID string) error // "用户说完了"：duplex 可忽略，按说按停用它触发回答
     Interrupt(ctx context.Context) error
     UpdateFacts(ctx context.Context, facts Facts) error
     Close(ctx context.Context) (Usage, error)
@@ -214,6 +215,8 @@ type Sink interface {
 ```
 
 **禁止**：接口里出现 `Recognize()`、`Synthesize()`、`SendASRResult()` 这类阶段方法。一旦出现，S2S 就被迫假装自己是级联，"可切换"立刻退化成两套代码互相迁就（ct01 文档原话：不能要求所有引擎模拟 ASR/LLM/TTS 阶段）。
+
+`CommitInput` 只表达"轮次结束"，不表达识别/合成阶段：duplex 引擎可以忽略它，按说按停模式用它触发回答。`Capabilities.ManualCommit` 让 session 知道该不该依赖它。
 
 M1 只实现两个：`fake`（用于测试与 M1 骨架）和 `qwenlive`（真实）。级联适配器留到 M6+。
 
