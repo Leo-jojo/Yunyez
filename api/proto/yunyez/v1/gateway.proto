@@ -1,13 +1,143 @@
-// 设备 ↔ harness 契约。
+// 设备 ↔ harness 契约（v1，M1 冻结）。
 //
-// M0 只放骨架；完整消息定义见 docs/restart-plan.md 第 4.1 节，在 M1-1 冻结。
-// 约束：
+// 设计约束：
 //   - 一条流 = 一场会话，流断即会话结束（不做 resume）；
-//   - 音频参数在 SessionStart / SessionReady 协商；
-//   - delegation.* 事件不下发设备（设备不需要知道后台 agent 的存在）。
+//   - 音频参数在 SessionStart / SessionReady 协商，音频帧不再带自定义头；
+//   - delegation.* 事件不下发设备：设备不需要知道后台 agent 的存在；
+//   - 设备只需要实现这一个 service。
+//
+// 完整设计见 docs/restart-plan.md 第 4 节。
 
 syntax = "proto3";
 
 package yunyez.v1;
 
 option go_package = "yunyez/api/gen/yunyez/v1;yunyezv1";
+
+// ConversationService 是设备唯一的接入点。
+service ConversationService {
+  // Talk：一条双向流承载一场会话的音频、控制与事件。
+  rpc Talk(stream DeviceEvent) returns (stream ServerEvent);
+}
+
+// AudioSpec 描述一端的音频格式。
+message AudioSpec {
+  int32 sample_rate = 1; // 上行 16000，下行 24000
+  int32 channels = 2;    // 固定 1（单声道）
+  int32 bit_depth = 3;   // 固定 16
+}
+
+// DeviceEvent 是设备发给 harness 的消息。
+message DeviceEvent {
+  oneof body {
+    SessionStart start = 1;         // 必须是第一条
+    AudioFrame audio = 2;           // 上行 PCM
+    Control control = 3;            // 闭口/打断/结束
+    ToolResult tool_result = 4;     // 设备侧工具执行结果
+  }
+}
+
+// SessionStart 开启一场会话。
+message SessionStart {
+  string session_id = 1;    // 设备生成 UUIDv4
+  string device_id = 2;     // 设备唯一标识
+  AudioSpec input_audio = 3;
+  string locale = 4;        // 例如 zh-CN
+  int64 started_at_ms = 5;  // 设备墙钟，仅用于展示与对齐
+  string token = 6;         // 设备令牌；M1 用静态表校验
+}
+
+// AudioFrame 是一帧 PCM。
+message AudioFrame {
+  bytes pcm = 1;            // s16le、单声道、16kHz
+  uint32 seq = 2;           // 单调递增；下行用于丢帧与截断
+  int64 captured_at_ms = 3; // 设备采集时刻（单调时钟）
+}
+
+// Control 是设备侧的控制指令。
+message Control {
+  enum Command {
+    COMMAND_UNSPECIFIED = 0;
+    COMMAND_END_OF_INPUT = 1; // 设备 VAD 判定用户闭口
+    COMMAND_INTERRUPT = 2;    // 用户插话：立刻停播并丢弃在途音频
+    COMMAND_STOP = 3;         // 结束整场会话
+  }
+  Command command = 1;
+  string turn_id = 2;
+}
+
+// ToolResult 是设备对 ToolCall 的执行结果。
+message ToolResult {
+  string call_id = 1;
+  bool ok = 2;
+  string result_json = 3; // 结构化结果；失败时为错误说明
+  int64 elapsed_ms = 4;
+}
+
+// ServerEvent 是 harness 发给设备的消息。
+message ServerEvent {
+  oneof body {
+    SessionReady ready = 1;
+    AudioFrame audio = 2;
+    Transcript transcript = 3;
+    ToolCall tool_call = 4;
+    Status status = 5;
+    Usage usage = 6;
+    Error error = 7;
+  }
+}
+
+// SessionReady 表示会话已建立、可以收发音频。
+message SessionReady {
+  string session_id = 1;
+  AudioSpec output_audio = 2;
+  string engine = 3; // fake | qwenlive
+}
+
+// Transcript 是逐段转写（旅行日志的产品资产）。
+message Transcript {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_USER = 1;
+    KIND_ASSISTANT = 2;
+  }
+  Kind kind = 1;
+  string text = 2;
+  bool final = 3;
+  string turn_id = 4;
+  int64 audio_ms = 5; // 该段语音时长，用于对齐日志时间线
+}
+
+// ToolCall 要求设备执行一个即时动作。
+message ToolCall {
+  string call_id = 1;
+  string name = 2;
+  string args_json = 3;
+  int32 timeout_ms = 4;
+}
+
+// Status 用于设备 UI 与排障。
+message Status {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_CONNECTING = 1;
+    STATE_LISTENING = 2;
+    STATE_THINKING = 3;
+    STATE_SPEAKING = 4;
+    STATE_IDLE = 5;
+  }
+  State state = 1;
+}
+
+// Usage 是累计快照（不是增量）。
+message Usage {
+  int64 session_seconds = 1; // 来自 session.usage.updated / session.closed
+  int64 backend_tokens = 2;
+}
+
+// Error 使用稳定错误码，见 docs/restart-plan.md 第 4.4 节。
+message Error {
+  string code = 1;
+  string message = 2;
+  bool retryable = 3;
+}

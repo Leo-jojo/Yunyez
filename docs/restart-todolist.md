@@ -9,44 +9,44 @@
 ## 第 0 天：三件事（开工前 2 小时）
 
 - [ ] **T0-1** 确认 open questions：GPU / 每周小时数 / Qwen 业务空间与地域 / 语言范围 / Web 控制台去留
-- [ ] **T0-2** 在 `main` 当前 HEAD 打 tag `pre-restart` 并 push（保留可回退点）
+- [x] **T0-2** 在 `main` 当前 HEAD 打 tag `pre-restart`（已完成：本地 tag `pre-restart` → `04dd995`；push 待网络/凭据确认）
 - [ ] **T0-3** 在 `docs/restart-plan.md` 第 10 节填上答案，把文档状态改为 v1.0（冻结）
 
 ---
 
 ## M0 基线（3 天）
 
-- [ ] **M0-1 重写 AI 上下文文档（最高优先级）**
+- [x] **M0-1 重写 AI 上下文文档（最高优先级）** ✅ `a707995`
   - 改 `QWEN.md`：只描述新架构（harness / engine / agent / trip / gRPC / Qwen-Audio-Live）、新目录、`make` 命令、禁止事项
   - 删或重写 `.qwen/agents/*`、`.qwen/settings.json`
   - DoD：文档里出现的每条命令都能跑；不再出现 `go run .`、MQTT、`cmd/server`
-- [ ] **M0-2 目录骨架**
+- [x] **M0-2 目录骨架** ✅ `a707995`
   - 建 `cmd/{harness,simdevice}`、`internal/{gateway,session,engine,agent,tool,trip,store,obs}`、`api/proto/yunyez/v1`、`sql/migrations`、`docs/adr`
   - 每包一个 `doc.go` 写职责与"不负责"
   - DoD：`go build ./...` 通过
-- [ ] **M0-3 工具链**
+- [x] **M0-3 工具链** ✅ `a707995`（`make proto` 只处理 `api/proto/yunyez`）
   - `buf.yaml` + `buf.gen.yaml`（go + go-grpc，生成到 `api/gen`）
   - `Makefile`：`build / test / proto / lint / run-harness / run-sim / db-up / db-down`
   - DoD：`make proto` 在干净环境生成成功；`api/gen` 提交入库
-- [ ] **M0-4 配置与日志骨架（删掉包级全局）**
+- [x] **M0-4 配置与日志骨架（删掉包级全局）** ✅ `a707995`（含 `-race` 单测）
   - `internal/config`：struct + 文件加载 + 环境变量覆盖 + `Validate()`，在 `cmd` 注入
   - `internal/obs/log`：zap，字段化，强制带 `session_id/turn_id/delegation_id`（有则带）
   - DoD：单测覆盖"缺 key 报错"；任意包不得 import 配置包（用构造函数传参）
-- [ ] **M0-5 构建与测试基线**
+- [x] **M0-5 构建与测试基线** ✅ `50386db`（见 [baseline.md](baseline.md)；全仓构建需本机验证）
   - 记录当前 `go build ./...`、`go test ./...` 结果到 `docs/baseline.md`
   - 处理沙箱/缓存导致的构建问题（本机执行并记录）
   - DoD：你能在本机一条命令复现基线
-- [ ] **M0-6 compose 精简**
+- [x] **M0-6 compose 精简** ✅ `a707995`
   - `docker-compose.yml` 只留 postgres（统一版本的 postgres:16）；删 emqx/redis
   - DoD：`make db-up` 后 `psql` 能连
 
-**M0 出口**：`make build test proto` 全绿；`QWEN.md` 已指向新架构；目录骨架可编译。
+**M0 出口**：`make build test lint proto` 全绿（已达成；`build-all` 需本机）；`QWEN.md` 已指向新架构；目录骨架可编译。
 
 ---
 
 ## M1 骨架：打通"设备 ↔ harness ↔ fake 引擎"（1 周）
 
-- [ ] **M1-1 冻结 proto v1**
+- [x] **M1-1 冻结 proto v1** ✅ `gateway.proto`（双向流信封命名，显式豁免两条 buf 规则）
   - 按 plan 4.1 写 `api/proto/yunyez/v1/gateway.proto`
   - 加 `option` 版本说明与字段注释；禁止在 M1 中途加字段
   - DoD：`buf lint` 通过；`make proto` 生成；`grpcurl` 能列出 service

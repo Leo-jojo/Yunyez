@@ -2,7 +2,7 @@ GO  ?= go
 BUF ?= buf
 
 # 过渡期（M0–M4）只构建新架构；v0 遗留代码已冻结，M5 删除后把 build/test 切回 ./...
-NEW_PKGS := ./cmd/... ./internal/config/... ./internal/obs/... ./internal/gateway/... \
+NEW_PKGS := ./cmd/... ./api/gen/... ./internal/config/... ./internal/obs/... ./internal/gateway/... \
             ./internal/session/... ./internal/engine/... ./internal/agent/... \
             ./internal/tool/... ./internal/trip/... ./internal/store/...
 

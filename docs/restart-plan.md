@@ -262,7 +262,7 @@ type Hook interface {
 
 ### 4.1 设备 ↔ harness：最小 proto
 
-`api/proto/yunyez/v1/gateway.proto`（草案，M1 冻结 v1）
+`api/proto/yunyez/v1/gateway.proto`（**冻结版以此文件为准**；下面是设计草案，M1-1 已落地）
 
 ```proto
 syntax = "proto3";
