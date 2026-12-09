@@ -1,0 +1,38 @@
+# Yunyez harness 配置（新架构）
+# 环境变量覆盖：YUNYEZ_<SECTION>_<KEY>，例如 YUNYEZ_LIVE_API_KEY
+# 密钥不要写进仓库，用环境变量或本地 configs/harness.local.yaml（已 gitignore）
+
+app:
+  name: yunyez
+  env: dev
+
+server:
+  grpc_addr: ":9090"
+
+session:
+  engine: fake            # fake | qwenlive
+  idle_timeout: 180s      # 无音频且无委派，超时关闭供应商会话
+  backend_timeout: 10s    # 单次委派的后台执行上限
+
+live:
+  workspace_id: ""        # engine=qwenlive 时必填（业务空间专属域名）
+  region: "cn-beijing"
+  api_key: ""             # 建议用 YUNYEZ_LIVE_API_KEY
+  frontend_model: "qwen-audio-4.0-realtime-preview"
+  voice: "yunshu"
+  instructions: |
+    你是一位随身旅伴，正在陪用户走路。
+    用自然、简短的中文口语回应。需要查资料、执行操作或做多步判断时，把任务交给后台，并先用一句话告诉用户你在处理。
+    收到结果后，用一句话播报结论，不要复述全文，不要使用 Markdown。
+
+agent:
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  api_key: ""             # 建议用 YUNYEZ_AGENT_API_KEY
+  model: "qwen-plus"
+
+store:
+  postgres_dsn: "postgres://postgres:root@127.0.0.1:5432/yunyez?sslmode=disable"
+
+obs:
+  log_level: "info"
+  record_dir: "storage/rec"

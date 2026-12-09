@@ -1,202 +1,115 @@
-# Yunyez (云也子) 项目上下文文档
+# Yunyez 项目上下文（重启后）
 
-## 项目概述
+> 本文是给 AI 编码助手与未来自己的**唯一上下文入口**。
+> 如果本文与代码冲突，以 [docs/restart-plan.md](docs/restart-plan.md) 为准，并修正本文。
+> 最后一次重写：2026-12-09（重启 M0）。
 
-**Yunyez (云也子)** 是一个 3D 空间重建与旅行数字足迹记录系统。它能够输出可交互的 3D 场景，同步记录空间音频，形成可回溯的立体旅行路线。
+## 一句话
 
-> **核心理念**: 行过山野，记入云间。
+Yunyez 是一台"旅途同伴"设备的服务端：用户边走边和它说话，它一边陪聊，一边把这一路的声音、位置和画面记成可回放的旅行日志。
 
-### 核心价值
+- **交互层**：实时语音对话（本项目当前主体）
+- **记录层**：Trip / Track / Segment / Transcript / Moment
+- **呈现层**：地图时间线与 3D 场景（M3 之后，先做可行性 spike）
 
-1. **3D 空间重建** - 输出可交互 3D 场景，而非图片/视频
-2. **空间音频同步记录** - 实时收录环境音、人声、现场语音，与 3D 空间对齐
-3. **旅行数字足迹** - GPS + 轨迹 + 3D 场景一体化存储
-4. **多设备协同渲染（隐私安全模式）** - 同区域设备共享已重建区域，隐私优先
-5. **轻量化展示与分享** - 手机/PC 端可进入 3D 场景漫游
+## 当前状态：重启中（M0）
 
----
+仓库里同时存在两套东西：
 
-## 技术栈
+| 状态 | 内容 | 规则 |
+|---|---|---|
+| **新架构** | `cmd/`、`internal/{gateway,session,engine,agent,tool,trip,store,obs}`、`api/` | 只往这里写代码 |
+| **v0 遗留** | `internal/pkg/**`、`internal/service/**`、`internal/video/**`、`ai/**`、`docker/**`、`fronted/**` | **禁止 import、禁止修改**；M5 一次性删除 |
 
-### 后端 (Go)
+判断标准：任何 `import "yunyez/internal/pkg/..."`、`yunyez/internal/service/...`、`yunyez/internal/common/...` 都是错误的，应改为新包。
 
-| 类别 | 技术 |
-|------|------|
-| **语言** | Go 1.24.8 |
-| **Web 框架** | Gin |
-| **数据库 ORM** | GORM + PostgreSQL (pgx) |
-| **缓存** | Redis (go-redis v9) |
-| **MQTT** | paho.mqtt.golang |
-| **配置管理** | Viper |
-| **日志** | Zap |
-| **认证** | JWT (golang-jwt/jwt/v4) |
-| **限流** | golang.org/x/time |
-
-### AI 服务 (Python)
-
-| 服务 | 功能 |
-|------|------|
-| **ASR** | 语音识别 (Automatic Speech Recognition) |
-| **NLU** | 自然语言理解 (Natural Language Understanding) |
-| **TTS** | 文本转语音 (Text-to-Speech) |
-| **LLM** | 大语言模型 (通义千问) |
-
-### 基础设施
-
-| 服务 | 端口 | 凭证 |
-|------|------|------|
-| PostgreSQL | 5432 | postgres/root |
-| Redis | 6379 | - |
-| EMQX (MQTT) | 1883 | root/root123 |
-| EMQX Dashboard | 18083 | root/root123 |
-
----
-
-## 项目结构
+## 目标架构：Agent Harness
 
 ```
-Yunyez/
-├── cmd/                      # 程序入口（待完善）
-├── configs/                  # 配置文件
-│   ├── config.yaml           # 基础配置
-│   ├── device.yaml           # 设备配置
-│   └── dev/                  # 开发环境配置
-│       ├── database.yaml     # 数据库配置
-│       ├── mqtt.yaml         # MQTT 配置
-│       ├── default.yaml      # 通用配置
-│       ├── ai.yaml           # AI 模型配置
-│       └── rate_limit.yaml   # 限流配置
-├── docker/                   # Docker 相关
-│   ├── docker-compose.yml    # 基础设施 Compose 文件
-│   ├── device/               # 设备端 Docker
-│   ├── video/                # 视频服务
-│   └── rtsp-server/          # RTSP 服务器
-├── internal/                 # 核心代码
-│   ├── app/                  # 应用层
-│   ├── common/               # 公共模块（配置、工具、常量）
-│   ├── controller/           # HTTP 控制器
-│   ├── middleware/           # 中间件（认证、日志、CORS 等）
-│   ├── model/                # 数据模型
-│   ├── pkg/                  # 公共包
-│   │   ├── agent/            # AI Agent（LLM、ASR、TTS、NLU）
-│   │   ├── logger/           # 日志封装
-│   │   ├── mqtt/             # MQTT 客户端与协议
-│   │   ├── postgre/          # PostgreSQL 客户端
-│   │   ├── redis/            # Redis 客户端
-│   │   ├── transport/        # 传输层（TCP/UDP）
-│   │   ├── rtsp/             # RTSP 协议解析
-│   │   └── media/            # 媒体格式处理
-│   ├── service/              # 业务服务层
-│   ├── types/                # 类型定义
-│   └── video/                # 视频流服务（RTSP Server）
-├── sql/                      # SQL 脚本
-│   ├── default.sql
-│   ├── agent/                # Agent 相关表
-│   └── device/               # 设备相关表
-├── storage/                  # 存储目录
-│   ├── logs/                 # 日志文件
-│   └── tmp/audio/            # 临时音频文件
-└── example/                  # 示例代码
-    ├── mock/                 # 模拟设备（虚拟音视频采集）
-    └── scripts/              # 示例脚本
+模拟设备/真机 ──gRPC 双向流──▶ harness
+                              ├── gateway   接入与帧
+                              ├── session   会话状态机 + 委托账本 + 打断
+                              ├── engine    前台语音引擎（接口；qwenlive / fake）
+                              ├── agent     后台大脑（LLM + tools）
+                              ├── tool      工具注册与执行（server / device）
+                              ├── trip      领域模型（纯类型）
+                              ├── store     持久化
+                              └── obs       日志/时延/录制
+                                   │
+                                   └──WebSocket──▶ Qwen-Audio-Live
 ```
 
----
+核心事实，别再问第二次：
 
-## 🔧 环境配置
+1. **前台语音模型不推理**。它只负责听、说、接话、被插话，以及把任务"委派"出去。
+2. **所有推理与工具执行在后台 agent**。委派事件是 `session.delegation.created`，结果用 `session.commentary.append` 让前台播报（Qwen 的追问事件是 `session.instruction.append`，单数 s；GPT-Live 是 `session.instructions.append`）。
+3. **两份上下文不合并**：前台对话归供应商会话；事实与转写归 harness。产品历史只认 `store`。
+4. **工具边界**：`session.tools` 只放立即执行、参数确定的设备动作；其余一律走委派。
+5. **设备链路是 gRPC 双向流**，一条流 = 一场会话，断线即结束，**不做 resume**。
 
-### 依赖服务
+## 目录职责（新架构）
 
-项目依赖以下基础设施服务，通过 Docker Compose 一键启动：
+| 目录 | 职责 | 不负责 |
+|---|---|---|
+| `cmd/harness` | 服务端装配与生命周期 | 业务逻辑 |
+| `cmd/simdevice` | PC 模拟设备（麦/喇叭/VAD/gRPC 客户端） | 服务端逻辑 |
+| `internal/gateway` | gRPC 接入、帧序号、背压、流生命周期 | 对话语义、供应商协议 |
+| `internal/session` | 状态机、委托账本、打断、事件分发、时延打点 | 直接调供应商、直接写库 |
+| `internal/engine` | 前台引擎接口与适配器 | 决定工具是否执行 |
+| `internal/agent` | 委托上下文、LLM 循环、工具编排 | 拥有前台对话上下文 |
+| `internal/tool` | 注册、校验、超时、幂等 | 拼 prompt |
+| `internal/trip` | 领域类型与不变量 | 任何 IO |
+| `internal/store` | repo 接口 + Postgres 实现 | 业务规则 |
+| `internal/obs` | 日志、时延、PCM 录制、用量 | 参与决策 |
 
-| 服务       | 端口   | 用户名   | 密码      | 说明           |
-|------------|--------|----------|-----------|----------------|
-| PostgreSQL | 5432   | postgres | root      | 主数据库       |
-| Redis      | 6379   | -        | -         | 缓存服务       |
-| EMQX       | 1883   | root     | root123   | MQTT Broker    |
-| EMQX Dashboard | 18083 | root  | root123   | MQTT Web 管理  |
+依赖方向：`cmd → gateway/session/engine/agent/tool/store`；`session → engine/agent/tool/store`；`trip` 不依赖任何包。**任何包不得有包级可变全局状态**，依赖在 `cmd` 构造并注入。
 
-### 配置文件说明
-
-- `configs/config.yaml` - 项目基础配置（环境、日志路径）
-- `configs/device.yaml` - 设备相关配置
-- `configs/dev/database.yaml` - 数据库连接配置
-- `configs/dev/mqtt.yaml` - MQTT 连接配置
-- `configs/dev/default.yaml` - HTTP 服务配置
-- `configs/dev/ai.yaml` - AI 模型配置（LLM、ASR、TTS、NLU）
-
----
-
-## 🚀 服务启动
-
-### 1. 启动基础设施
+## 命令
 
 ```bash
-# 一键启动（推荐）
-./setup-infra.sh
-
-# 或手动执行
-docker compose -f ./docker/docker-compose.yml up -d
+make build        # 构建新架构（过渡期不含 v0 遗留；M5 后改为 ./...）
+make build-all    # 构建全仓（仅用于记录旧基线）
+make test         # 新架构单测（-race）
+make test-all     # 全仓单测（旧代码，仅供参考）
+make proto        # buf generate（只处理 api/proto/yunyez）
+make lint         # go vet 新包 + buf lint
+make run-harness  # 起服务端
+make run-sim      # 起模拟设备
+make db-up        # docker compose up -d postgres
+make db-down
 ```
 
-启动后访问 EMQX Dashboard：`http://localhost:18083`（用户：root，密码：root123）
+> M0 阶段 `cmd/*` 还是空壳，`run-*` 只会打印占位信息。以 [docs/restart-todolist.md](docs/restart-todolist.md) 的实际进度为准。
 
-### 2. 初始化数据库
+## 编码约定
 
-```bash
-# 连接 PostgreSQL 并执行 SQL 脚本
-psql -h localhost -U postgres -d yunyez -f sql/default.sql
-psql -h localhost -U postgres -d yunyez -f sql/device/device.sql
-psql -h localhost -U postgres -d yunyez -f sql/agent/cost.sql
-```
+1. **依赖注入**：配置、日志、DB、客户端一律在 `cmd` 构造后传入；禁止 `init()` 里读配置。
+2. **错误**：`fmt.Errorf("doing X: %w", err)`；对外错误用 plan 第 4.4 节的稳定错误码。
+3. **日志**：结构化字段；有则必带 `session_id` / `turn_id` / `delegation_id`；禁止打印密钥与完整音频。
+4. **契约**：设备契约只存在于 `api/proto/yunyez/v1`；改契约先改 proto 再改实现。
+5. **测试**：表驱动；外部依赖用 fake（`engine/fake`、`store` 的内存实现）；禁止 `if testing` 分支。
+6. **并发**：`session` 内共享状态必须显式加锁或用 channel 所有权；任何跨 goroutine 的可变状态要有注释说明所有权。
+7. **时间**：时延一律用单调时钟；墙钟只用于落库展示。
 
-### 3. 启动 AI 服务
+## 全局禁止
 
-AI 服务（ASR、NLU、TTS）支持 **HTTP** 和 **gRPC** 两种调用方式，通过环境变量切换。
+- 不用 MQTT、不恢复 12 字节自定义音频头。
+- 不写 NLU 意图分类器（用 function calling 替代）。
+- 不在 `Engine` 接口里加 `Recognize`/`Synthesize` 之类阶段方法。
+- 不引入拦截器链/优先级洋葱；横切逻辑用 Sink 装饰器或显式 Hook（ADR-009）。
+- 不 import `ct01-grpc` 或任何 ct01 仓库代码。
+- M1–M5 不写 3D 实现代码。
+- 不把密钥写进仓库；本地用 `.env` 或环境变量 `YUNYEZ_*`。
 
-#### 开发环境（手动启动）
+## 文档索引
 
-```bash
-# HTTP 模式（默认）
-cd ai && ./start.sh
+- 重启计划（架构/协议/目录/验收）：[docs/restart-plan.md](docs/restart-plan.md)
+- 实施清单（M0–M5，含 DoD）：[docs/restart-todolist.md](docs/restart-todolist.md)
+- 决策记录：`docs/adr/`
+- 时延基线：`docs/baseline.md`、`docs/baseline-m2.md`
 
-# gRPC 模式
-export YUNYEZ_AI_TRANSPORT_MODE=grpc
-cd ai && ./start.sh
-```
+## 外部参考（只读，不复制代码）
 
-#### 生产环境（Docker 部署）
-
-```bash
-# HTTP 模式
-docker compose -f ai/docker-compose.yml --profile http up -d
-
-# gRPC 模式
-docker compose -f ai/docker-compose.yml --profile grpc up -d
-```
-
-| 服务 | HTTP 端口 | gRPC 端口 |
-|------|----------|----------|
-| NLU  | 8001     | 50051    |
-| ASR  | 8002     | 50052    |
-| TTS  | 8003     | 50053    |
-
-### 4. 运行后端服务
-
-```bash
-# 安装 Go 依赖
-go mod tidy
-
-# 启动服务
-go run .
-```
-
-服务默认监听：`http://127.0.0.1:8080`
-
----
-
-## 📋 环境变量
-
-项目通过 `configs/config.yaml` 中的 `app.env` 字段指定环境，默认使用 `dev` 环境。
-
-开发环境配置文件位于 `configs/dev/` 目录下。
+- Qwen-Audio-Live：https://help.aliyun.com/zh/model-studio/qwen-audio-live
+- GPT-Live 委派：https://developers.openai.com/zh-Hans/api/docs/guides/live-delegation
+- ct01 三引擎设计（只借边界思想，不抄实现）：`/home/neoh/work/sybran/clt01_embed_backend/docs/conversation/REALTIME_VOICE_ARCHITECTURE_DESIGN.md`

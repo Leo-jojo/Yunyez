@@ -1,0 +1,13 @@
+// 设备 ↔ harness 契约。
+//
+// M0 只放骨架；完整消息定义见 docs/restart-plan.md 第 4.1 节，在 M1-1 冻结。
+// 约束：
+//   - 一条流 = 一场会话，流断即会话结束（不做 resume）；
+//   - 音频参数在 SessionStart / SessionReady 协商；
+//   - delegation.* 事件不下发设备（设备不需要知道后台 agent 的存在）。
+
+syntax = "proto3";
+
+package yunyez.v1;
+
+option go_package = "yunyez/api/gen/yunyez/v1;yunyezv1";

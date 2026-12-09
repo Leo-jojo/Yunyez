@@ -25,6 +25,14 @@ configs/**/default.yaml
 # 脚本文件
 example/scripts/bash.sh
 
+# Go 构建/模块缓存（本地/沙箱验证用）
+.gocache/
+.gomodcache/
+
+# 本地环境与密钥
+.env
+configs/**/*.local.yaml
+
 # docker 配置相关文件-没必要藏着
 # docker/docker-compose.yml
 # docker/init-emqx.sh
