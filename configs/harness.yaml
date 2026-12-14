@@ -1,0 +1,33 @@
+# Yunyez harness 引导配置（只放长期不变的基础设施参数）
+#
+# 规则：模型名、API Key、业务空间、音色、提示词等一切"跟模型有关"的配置
+# 都不在这里，而是由 `cmd/ctl` 加密写入数据库 runtime_settings，harness 轮询热加载。
+# 见 ADR-010 与 docs/runbook.md。
+#
+# 环境变量覆盖：YUNYEZ_<SECTION>_<KEY>，例如 YUNYEZ_SERVER_GRPC_ADDR
+# 密钥不要写进仓库。
+
+app:
+  name: yunyez
+  env: dev
+
+server:
+  grpc_addr: ":9090"
+  device_token: "dev-token"   # M1 静态令牌；生产换成按设备签发
+
+session:
+  idle_timeout: 180s      # 无音频且无委派，超时关闭供应商会话
+  backend_timeout: 10s    # 单次委派的后台执行上限
+
+# 运行时配置的引导参数：主密钥用于解密数据库里的渠道配置，只能来自环境/文件。
+secrets:
+  master_key: ""          # 建议用 YUNYEZ_SECRETS_MASTER_KEY；base64(32B) 或 64 位 hex
+  refresh_interval: 5s    # 运行时配置轮询间隔
+
+store:
+  driver: memory          # memory | postgres
+  postgres_dsn: "postgres://postgres:root@127.0.0.1:5432/yunyez?sslmode=disable"
+
+obs:
+  log_level: "info"
+  record_dir: "storage/rec"

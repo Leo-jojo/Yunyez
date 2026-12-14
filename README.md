@@ -1,174 +1,99 @@
 # Yunyez
 
-> "Traveled through mountains and valleys, recorded into the clouds."
+> 行过山野，记入云间。
 
-## 🎯 Core Values
+一台"旅途同伴"设备的服务端：用户边走边和它说话，它一边陪聊，一边把这一路的声音、位置和画面记成可回放的旅行日志。
 
-> **3D Spatial Reconstruction**
-- Outputs interactive 3D scenes, not just images/videos
-
-> **Spatial Audio Synchronous Recording**
-- Real-time capture of ambient sounds, human voices, and on-site audio
-- Aligned with 3D space to restore the authentic atmosphere
-
-> **Travel Digital Footprint**
-- Integrated storage of GPS + trajectory + 3D scenes
-- Forms a retrievable 3D travel route
-
-> **Multi-Device Collaborative Rendering (Privacy-Safe Mode)**
-- Devices in the same area can share reconstructed regions
-- Avoids redundant computation, reduces device processing load
-- Privacy-first: no face capture, excludes private spaces, no sharing by default
-
-> **Lightweight Display & Sharing**
-- Mobile/PC access for 3D scene roaming
-- Suitable for personal memories, travel sharing, and scene archiving
-
-## 📁 Project Structure
+## 架构
 
 ```
-Yunyez/
-├── cmd/                      # Application entry points (TODO)
-├── configs/                  # Configuration files
-│   ├── config.yaml           # Base configuration
-│   ├── device.yaml           # Device configuration
-│   └── dev/                  # Development environment configuration
-│       ├── database.yaml     # Database configuration
-│       ├── mqtt.yaml         # MQTT configuration
-│       ├── default.yaml      # General configuration
-│       ├── ai.yaml           # AI model configuration
-│       └── rate_limit.yaml   # Rate limiting configuration
-├── docker/                   # Docker related
-│   ├── docker-compose.yml    # Infrastructure compose file
-│   ├── device/               # Device-side Docker
-│   ├── video/                # Video service
-│   └── rtsp-server/          # RTSP server
-├── internal/                 # Core code
-│   ├── app/                  # Application layer
-│   ├── common/               # Common modules (config, tools, constants)
-│   ├── controller/           # HTTP controllers
-│   ├── middleware/           # Middleware (auth, logging, CORS, etc.)
-│   ├── model/                # Data models
-│   ├── pkg/                  # Common packages
-│   │   ├── agent/            # AI Agent (LLM, ASR, TTS, NLU)
-│   │   ├── logger/           # Logging wrapper
-│   │   ├── mqtt/             # MQTT client and protocol
-│   │   ├── postgre/          # PostgreSQL client
-│   │   ├── redis/            # Redis client
-│   │   ├── transport/        # Transport layer (TCP/UDP)
-│   │   ├── rtsp/             # RTSP protocol parsing
-│   │   └── media/            # Media format processing
-│   ├── service/              # Business service layer
-│   ├── types/                # Type definitions
-│   └── video/                # Video streaming service (RTSP Server)
-├── sql/                      # SQL scripts
-│   ├── default.sql
-│   ├── agent/                # Agent related tables
-│   └── device/               # Device related tables
-├── storage/                  # Storage directories
-│   ├── logs/                 # Log files
-│   └── tmp/audio/            # Temporary audio files
-└── example/                  # Example code
-    ├── mock/                 # Mock devices (virtual audio/video capture)
-    └── scripts/              # Example scripts
+模拟设备/真机 ──gRPC 双向流──▶ harness
+                              ├── gateway   接入与会话管理
+                              ├── session   状态机 + 委派账本 + 打断
+                              ├── engine    前台语音引擎（fake / qwenlive）
+                              ├── agent     后台大脑（LLM + tools）
+                              ├── tool      工具注册与执行（server / device）
+                              ├── trip      领域模型
+                              ├── store     memory / postgres
+                              └── obs       日志 / 录制
+                                   │
+                                   └──WebSocket──▶ Qwen-Audio-Live
 ```
 
----
+核心原则：
 
-## 🔧 Environment Configuration
+1. **前台语音模型不推理**，只负责听、说、接话与委派。
+2. **所有推理与工具执行在后台 agent**，结果经 `Deliver` 回前台播报。
+3. **两份上下文不合并**：前台对话归供应商，事实与转写归 harness。
+4. 一条 gRPC 流 = 一场会话，断线即结束，不做 resume。
 
-### Dependencies
-
-The project depends on the following infrastructure services, which can be started with one click via Docker Compose:
-
-| Service    | Port  | Username | Password | Description     |
-|------------|-------|----------|----------|-----------------|
-| PostgreSQL | 5432  | postgres | root     | Main database   |
-| Redis      | 6379  | -        | -        | Cache service   |
-| EMQX       | 1883  | root     | root123  | MQTT Broker     |
-| EMQX Dashboard | 18083 | root | root123  | MQTT Web Admin  |
-
-### Configuration Files
-
-- `configs/config.yaml` - Project base configuration (environment, log paths)
-- `configs/device.yaml` - Device related configuration
-- `configs/dev/database.yaml` - Database connection configuration
-- `configs/dev/mqtt.yaml` - MQTT connection configuration
-- `configs/dev/default.yaml` - HTTP service configuration
-- `configs/dev/ai.yaml` - AI model configuration (LLM, ASR, TTS, NLU)
-
----
-
-## 🚀 Service Startup
-
-### 1. Start Infrastructure
+## 快速开始（无需任何密钥）
 
 ```bash
-# One-click startup (recommended)
-./setup-infra.sh
+make build
 
-# Or manually
-docker compose -f ./docker/docker-compose.yml up -d
+# 终端 1
+./bin/harness
+
+# 终端 2：16kHz / 16bit / 单声道 WAV
+./bin/simdevice --wav storage/test/yunyez-test.wav --out storage/test/out.pcm
 ```
 
-After startup, access EMQX Dashboard: `http://localhost:18083` (user: root, password: root123)
+预期：`ready → listening → thinking → 用户/助手转写 → speaking → closed`，并写出下行 PCM。
 
-### 2. Initialize Database
+切换真实模型与后台 agent（渠道配置写在数据库，热更新；YAML 只做兜底）：
 
 ```bash
-# Connect to PostgreSQL and execute SQL scripts
-psql -h localhost -U postgres -d yunyez -f sql/default.sql
-psql -h localhost -U postgres -d yunyez -f sql/device/device.sql
-psql -h localhost -U postgres -d yunyez -f sql/agent/cost.sql
+export YUNYEZ_SECRETS_MASTER_KEY=<base64 32 字节>
+export YUNYEZ_STORE_DRIVER=postgres
+export YUNYEZ_STORE_POSTGRES_DSN='postgres://...'
+
+./bin/ctl -cmd set-live  -workspace-id <业务空间> -api-key <Key> -model qwen-audio-4.0-realtime-preview
+./bin/ctl -cmd set-agent -base-url https://dashscope.aliyuncs.com/compatible-mode/v1 \
+          -api-key <Key> -model qwen-plus
 ```
 
-### 3. Start AI Services
+改完下一场会话即生效，不需要重启进程。
 
-AI services (ASR, NLU, TTS) support both **HTTP** and **gRPC** invocation methods, switched via environment variables.
+完整配置、错误码与排障见 [docs/runbook.md](docs/runbook.md)。
 
-#### Development Environment (Manual Startup)
+## 目录
+
+| 路径 | 说明 |
+|---|---|
+| `cmd/harness` | 服务端入口 |
+| `cmd/simdevice` | PC 模拟设备（文件模式） |
+| `cmd/ctl` | 运行时配置写入与查看 |
+| `internal/gateway` | gRPC 接入、会话管理 |
+| `internal/session` | 会话运行时、委派、工具往返 |
+| `internal/engine` | 前台引擎接口，`fake` 与 `qwenlive` |
+| `internal/agent` | 后台 agent 与 OpenAI 兼容客户端 |
+| `internal/tool` | 工具注册与内置工具 |
+| `internal/trip` | Trip/Track/Segment/Transcript 等领域类型 |
+| `internal/store` | 持久化接口、memstore、Postgres + 迁移 |
+| `internal/settings` | 运行时配置：加密、快照、热更新 |
+| `internal/obs` | 日志与 PCM 录制 |
+| `api/proto/yunyez/v1` | 设备契约 |
+
+## 测试
 
 ```bash
-# HTTP mode (default)
-cd ai && ./start.sh
-
-# gRPC mode
-export YUNYEZ_AI_TRANSPORT_MODE=grpc
-cd ai && ./start.sh
+make test    # go test ./... -race
+make lint    # go vet + buf lint
+YUNYEZ_TEST_POSTGRES_DSN='<dsn>' go test ./internal/store/postgres/... -v
 ```
 
-#### Production Environment (Docker Deployment)
+## 当前状态
 
-```bash
-# HTTP mode
-docker compose -f ai/docker-compose.yml --profile http up -d
+- M0–M3、M5 已完成：新架构可运行，旧 v0 代码已删除（历史见 tag `v0-legacy`）。
+- M4 验收（真实模型连接、时延、打断、10 轮对话）待用真实账号执行。
+- 模拟设备目前是文件模式；真机（Orange Pi 5 / AEC / 硬编）在后续阶段接入。
 
-# gRPC mode
-docker compose -f ai/docker-compose.yml --profile grpc up -d
-```
+## 文档
 
-| Service | HTTP Port | gRPC Port |
-|---------|-----------|-----------|
-| NLU     | 8001      | 50051     |
-| ASR     | 8002      | 50052     |
-| TTS     | 8003      | 50053     |
-
-### 4. Run Backend Service
-
-```bash
-# Install Go dependencies
-go mod tidy
-
-# Start service
-go run .
-```
-
-Service listens on: `http://127.0.0.1:8080`
-
----
-
-## 📋 Environment Variables
-
-The project specifies the environment via the `app.env` field in `configs/config.yaml`, defaulting to the `dev` environment.
-
-Development environment configuration files are located in the `configs/dev/` directory.
+- [重启计划](docs/restart-plan.md)
+- [实施清单](docs/restart-todolist.md)
+- [M1 验收记录](docs/m1-acceptance.md)
+- [运行手册](docs/runbook.md)
+- [基线记录](docs/baseline.md)
+- AI 上下文约束：[AGENTS.md](AGENTS.md)
