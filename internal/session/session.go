@@ -282,9 +282,8 @@ func (r *Runtime) EndOfInput(ctx context.Context, turnID string) error {
 		return ErrClosed
 	}
 	if turnID == "" {
-		r.mu.Lock()
+		// 注意：这里仍持有 r.mu，不能再次加锁（sync.Mutex 不可重入）。
 		turnID = r.turnID
-		r.mu.Unlock()
 		if turnID == "" {
 			turnID = uuid.NewString()
 		}
@@ -641,19 +640,25 @@ func (r *Runtime) runDelegation(id string, d engine.Delegation, turnID string, c
 	now := time.Now()
 	elapsed := now.Sub(createdAt).Milliseconds()
 	if err != nil {
-		if rerr := r.store.Delegations().Resolve(ctx, id, store.DelegationFailed, "", err.Error(), now, elapsed); rerr != nil {
-			r.log.Warn("resolve delegation failed", zap.Error(rerr))
-		}
+		// 落库用独立 ctx：此时 ctx 可能已因超时/取消而失效。
+		r.resolveDelegation(id, store.DelegationFailed, "", err.Error(), now, elapsed)
 		r.deliver(engine.Delivery{DelegationID: id, Text: "这个我暂时没查成，稍后再试。"})
 		return
 	}
-	if rerr := r.store.Delegations().Resolve(ctx, id, store.DelegationResolved, res.Text, "", now, elapsed); rerr != nil {
-		r.log.Warn("resolve delegation failed", zap.Error(rerr))
-	}
+	r.resolveDelegation(id, store.DelegationResolved, res.Text, "", now, elapsed)
 	if res.Text == "" && res.Instruction == "" {
 		return
 	}
 	r.deliver(engine.Delivery{DelegationID: id, Text: res.Text, Instruction: res.Instruction})
+}
+
+// resolveDelegation 用独立超时写入委派结果，避免业务 ctx 已取消导致账本停在 pending。
+func (r *Runtime) resolveDelegation(id string, status store.DelegationStatus, result, errMsg string, at time.Time, elapsedMS int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := r.store.Delegations().Resolve(ctx, id, status, result, errMsg, at, elapsedMS); err != nil {
+		r.log.Warn("resolve delegation failed", zap.Error(err), zap.String("delegation_id", id))
+	}
 }
 
 func (r *Runtime) deliver(d engine.Delivery) {

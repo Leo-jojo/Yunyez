@@ -600,3 +600,56 @@ func TestDelegationFailureDeliversFallback(t *testing.T) {
 	}, time.Second)
 	eventually(t, func() bool { return rec.transcriptCount() >= 1 }, time.Second)
 }
+
+// 回归：END_OF_INPUT 不带 turn_id 时应生成 turn_id，而不是在 r.mu 上自死锁。
+func TestEndOfInputGeneratesTurnIDWhenMissing(t *testing.T) {
+	r, _, _ := newRuntime(t)
+
+	done := make(chan error, 1)
+	go func() { done <- r.EndOfInput(context.Background(), "") }()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("EndOfInput: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("EndOfInput 在缺少 turn_id 时阻塞（自死锁回归）")
+	}
+	if got := r.Snapshot().TurnID; got == "" {
+		t.Fatal("缺少 turn_id 时应生成新的 turn_id")
+	}
+}
+
+// blockingDelegator 直到 ctx 超时才返回，用于验证超时后账本仍能落库。
+type blockingDelegator struct {
+	started chan struct{}
+}
+
+func (b *blockingDelegator) Handle(ctx context.Context, _ DelegationRequest) (DelegationResult, error) {
+	close(b.started)
+	<-ctx.Done()
+	return DelegationResult{}, ctx.Err()
+}
+
+// 回归：委派因超时失败时，账本必须被标记为 failed，而不是永远停在 pending。
+func TestDelegationTimeoutMarksFailed(t *testing.T) {
+	dep := &blockingDelegator{started: make(chan struct{})}
+	r, _, st := newRuntimeWith(t, func(c *Config) {
+		c.Delegator = dep
+		c.BackendTimeout = 50 * time.Millisecond
+	})
+
+	r.OnDelegation(engine.Delegation{ID: "d-timeout", Summary: "查很久"})
+
+	select {
+	case <-dep.started:
+	case <-time.After(time.Second):
+		t.Fatal("Delegator 未被调用")
+	}
+
+	eventually(t, func() bool {
+		d, err := st.Delegations().Get(context.Background(), "d-timeout")
+		return err == nil && d.Status == store.DelegationFailed
+	}, 2*time.Second)
+}

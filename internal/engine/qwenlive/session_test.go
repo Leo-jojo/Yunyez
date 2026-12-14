@@ -241,3 +241,60 @@ func TestConfigValidation(t *testing.T) {
 		t.Fatalf("提供 Endpoint 时应通过校验：%v", err)
 	}
 }
+
+// 回归：供应商主动发 session.closed 后，读循环退出也必须关闭底层连接，
+// 否则 Close 会因 s.closed 提前返回，连接泄漏到进程退出。
+func TestProviderCloseClosesConn(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		var first map[string]any
+		if err := conn.ReadJSON(&first); err != nil {
+			return
+		}
+		_ = conn.WriteJSON(map[string]any{"type": "session.updated"})
+		// 留出窗口让客户端 Open 先返回，避免与 session.closed 竞争。
+		time.Sleep(50 * time.Millisecond)
+		_ = conn.WriteJSON(map[string]any{"type": "session.closed", "usage": map[string]any{"seconds": 3}})
+		// 等客户端关闭连接；读到 EOF 即返回。
+		_, _, _ = conn.ReadMessage()
+	}))
+	defer srv.Close()
+
+	eng, err := New(Config{Endpoint: wsEndpoint(t, srv), HelloTimeout: time.Second, CloseTimeout: time.Second})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	iface, err := eng.Open(context.Background(), engine.SessionSpec{SessionID: "s-1"}, newSink())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	s := iface.(*session)
+
+	select {
+	case <-s.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("provider session.closed 后会话未结束")
+	}
+
+	// 连接应已关闭：再写必然失败。
+	s.writeMu.Lock()
+	werr := s.conn.WriteMessage(websocket.TextMessage, []byte("ping"))
+	s.writeMu.Unlock()
+	if werr == nil {
+		t.Fatal("provider 主动关闭后底层连接应已关闭，但写入仍成功")
+	}
+
+	// Close 仍应幂等返回最终用量，且不阻塞。
+	usage, err := s.Close(context.Background())
+	if err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if usage.SessionSeconds != 3 {
+		t.Errorf("最终用量 = %d，want 3", usage.SessionSeconds)
+	}
+}

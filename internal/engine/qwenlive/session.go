@@ -49,6 +49,7 @@ type session struct {
 	asstTimer *time.Timer
 	readyOnce sync.Once
 	doneOnce  sync.Once
+	closeOnce sync.Once
 	ready     chan struct{}
 	done      chan struct{}
 }
@@ -142,6 +143,7 @@ func (s *session) Close(ctx context.Context) (engine.Usage, error) {
 	if s.closed {
 		u := s.usage
 		s.mu.Unlock()
+		s.closeConn()
 		return u, nil
 	}
 	s.mu.Unlock()
@@ -153,6 +155,7 @@ func (s *session) Close(ctx context.Context) (engine.Usage, error) {
 	if s.closed {
 		u := s.usage
 		s.mu.Unlock()
+		s.closeConn()
 		return u, nil
 	}
 	s.closed = true
@@ -165,12 +168,18 @@ func (s *session) Close(ctx context.Context) (engine.Usage, error) {
 	case <-time.After(s.cfg.CloseTimeout):
 	case <-ctx.Done():
 	}
-	_ = s.conn.Close()
+	s.closeConn()
 
 	s.mu.Lock()
 	u := s.usage
 	s.mu.Unlock()
 	return u, nil
+}
+
+// closeConn 幂等关闭底层连接：供应商主动关闭时读循环退出但不会走 Close，
+// 必须由 finish 关闭连接，否则 WS/TCP 会泄漏。
+func (s *session) closeConn() {
+	s.closeOnce.Do(func() { _ = s.conn.Close() })
 }
 
 func (s *session) sendSessionUpdate() error {
@@ -358,5 +367,7 @@ func (s *session) finish(err error) {
 	if err != nil && !closed {
 		s.sink.OnError(fmt.Errorf("qwenlive: %w", err))
 	}
+	// 会话已终结：无论哪条路径先退出读循环，都要关闭底层连接，避免泄漏。
+	s.closeConn()
 	s.doneOnce.Do(func() { close(s.done) })
 }
