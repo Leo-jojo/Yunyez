@@ -24,13 +24,18 @@
 
 ## 2. 真实前台模型（qwenlive）
 
+真实引擎只能通过运行时配置启用：需要 Postgres + 主密钥，并用 `ctl` 写入渠道（见 runbook）。
+
 ```bash
-export YUNYEZ_SESSION_ENGINE=qwenlive
-export YUNYEZ_LIVE_WORKSPACE_ID=<workspace>
-export YUNYEZ_LIVE_REGION=cn-beijing
-export YUNYEZ_LIVE_API_KEY=<key>
-export YUNYEZ_LIVE_FRONTEND_MODEL=qwen-audio-4.0-realtime-preview
-export YUNYEZ_LIVE_VOICE=yunshu
+export YUNYEZ_SECRETS_MASTER_KEY='<base64 32B 或 64 位 hex>'
+export YUNYEZ_STORE_DRIVER=postgres
+export YUNYEZ_STORE_POSTGRES_DSN='postgres://...'
+
+./bin/ctl -cmd set-live \
+  -workspace-id <workspace> -region cn-beijing \
+  -api-key <key> -model qwen-audio-4.0-realtime-preview -voice yunshu \
+  -instructions "你是一位随身旅伴，用简短中文口语回应。"
+
 ./bin/harness &
 ./bin/simdevice --wav <你的.wav> --realtime=true
 ```
@@ -45,12 +50,12 @@ export YUNYEZ_LIVE_VOICE=yunshu
 ## 3. 后台 agent 与工具
 
 ```bash
-export YUNYEZ_AGENT_API_KEY=<key>
-export YUNYEZ_AGENT_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-export YUNYEZ_AGENT_MODEL=qwen-plus
+./bin/ctl -cmd set-agent \
+  -base-url https://dashscope.aliyuncs.com/compatible-mode/v1 \
+  -api-key <key> -model qwen-plus
 ```
 
-用 Postgres 时才能查账本：
+委派账本需要 Postgres 才能查（上一节的 Postgres 配置保持即可）：
 
 ```bash
 export YUNYEZ_STORE_DRIVER=postgres

@@ -1,9 +1,11 @@
-// Package config 提供 harness 的配置加载。
+// Package config 提供 harness 的引导配置加载。
 //
 // 约定：
 //   - 只返回值对象，不提供包级全局访问器（依赖注入由 cmd 完成）；
 //   - 配置文件 + 环境变量（YUNYEZ_ 前缀，. 替换为 _）共同生效，环境变量优先；
-//   - Validate 只校验结构性约束；需要密钥的组件在自身初始化时再校验密钥。
+//   - Validate 只校验结构性约束；需要密钥的组件在自身初始化时再校验密钥；
+//   - 只放长期不变的基础设施参数（监听、日志、store、主密钥等）。模型名、密钥、
+//     业务空间、音色、提示词等属于运行时配置，见 internal/settings 与 cmd/ctl。
 package config
 
 import (
@@ -24,13 +26,15 @@ const (
 	EnvConfigPath = "YUNYEZ_CONFIG"
 )
 
-// Config 是 harness 的完整配置。
+// Config 是 harness 的引导配置。
+//
+// 只放"连接数据库之前就得知道、或数据库挂了还得能用"的基础设施参数。
+// 模型名、API Key、业务空间、音色、提示词等一律属于运行时配置，
+// 由 `cmd/ctl` 加密写入数据库、harness 轮询热加载（见 internal/settings）。
 type Config struct {
 	App     App     `mapstructure:"app"`
 	Server  Server  `mapstructure:"server"`
 	Session Session `mapstructure:"session"`
-	Live    Live    `mapstructure:"live"`
-	Agent   Agent   `mapstructure:"agent"`
 	Store   Store   `mapstructure:"store"`
 	Obs     Obs     `mapstructure:"obs"`
 	Secrets Secrets `mapstructure:"secrets"`
@@ -56,32 +60,10 @@ type Server struct {
 	DeviceToken string `mapstructure:"device_token"`
 }
 
-// Session 是会话运行时配置。
+// Session 是会话运行时的基础设施参数（不含模型选择）。
 type Session struct {
-	Engine         string        `mapstructure:"engine"` // fake | qwenlive
 	IdleTimeout    time.Duration `mapstructure:"idle_timeout"`
 	BackendTimeout time.Duration `mapstructure:"backend_timeout"`
-}
-
-// Live 是前台语音模型（Qwen-Audio-Live）的**兜底**配置。
-//
-// 正常情况下这些值来自数据库（runtime_settings.live），这里的值只在
-// 数据库不可用或尚未初始化时生效。
-type Live struct {
-	WorkspaceID   string `mapstructure:"workspace_id"`
-	Region        string `mapstructure:"region"`
-	Endpoint      string `mapstructure:"endpoint"` // 私有网关；留空则用官方端点
-	APIKey        string `mapstructure:"api_key"`
-	FrontendModel string `mapstructure:"frontend_model"`
-	Voice         string `mapstructure:"voice"`
-	Instructions  string `mapstructure:"instructions"`
-}
-
-// Agent 是后台大脑（LLM）的**兜底**配置。
-type Agent struct {
-	BaseURL string `mapstructure:"base_url"`
-	APIKey  string `mapstructure:"api_key"`
-	Model   string `mapstructure:"model"`
 }
 
 // Store 是持久化配置。
@@ -117,17 +99,8 @@ func Load(path string) (*Config, error) {
 	for _, key := range []string{
 		"server.grpc_addr",
 		"server.device_token",
-		"session.engine",
 		"session.idle_timeout",
 		"session.backend_timeout",
-		"live.workspace_id",
-		"live.region",
-		"live.api_key",
-		"live.frontend_model",
-		"live.voice",
-		"agent.base_url",
-		"agent.api_key",
-		"agent.model",
 		"secrets.master_key",
 		"secrets.refresh_interval",
 		"store.driver",
@@ -162,9 +135,6 @@ func (c *Config) Validate() error {
 	if c.Server.GRPCAddr == "" {
 		return fmt.Errorf("server.grpc_addr 不能为空")
 	}
-	if c.Session.Engine != "fake" && c.Session.Engine != "qwenlive" {
-		return fmt.Errorf("session.engine 必须是 fake 或 qwenlive，当前为 %q", c.Session.Engine)
-	}
 	if c.Session.IdleTimeout <= 0 {
 		return fmt.Errorf("session.idle_timeout 必须大于 0")
 	}
@@ -185,29 +155,12 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("obs.log_level 必须是 debug/info/warn/error，当前为 %q", c.Obs.LogLevel)
 	}
-	if c.Session.Engine == "qwenlive" {
-		if c.Live.WorkspaceID == "" {
-			return fmt.Errorf("session.engine=qwenlive 时 live.workspace_id 必填")
-		}
-		if c.Live.APIKey == "" {
-			return fmt.Errorf("session.engine=qwenlive 时 live.api_key 必填（建议用 YUNYEZ_LIVE_API_KEY）")
-		}
-		if c.Live.FrontendModel == "" {
-			return fmt.Errorf("session.engine=qwenlive 时 live.frontend_model 必填")
-		}
-	}
 	return nil
 }
 
 // Redacted 返回一份脱敏副本，用于日志或启动横幅。
 func (c Config) Redacted() Config {
 	out := c
-	if out.Live.APIKey != "" {
-		out.Live.APIKey = "***"
-	}
-	if out.Agent.APIKey != "" {
-		out.Agent.APIKey = "***"
-	}
 	if out.Store.PostgresDSN != "" {
 		out.Store.PostgresDSN = "***"
 	}
@@ -219,14 +172,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("app.env", "dev")
 	v.SetDefault("server.grpc_addr", ":9090")
 	v.SetDefault("server.device_token", "dev-token")
-	v.SetDefault("session.engine", "fake")
 	v.SetDefault("session.idle_timeout", "180s")
 	v.SetDefault("session.backend_timeout", "10s")
-	v.SetDefault("live.region", "cn-beijing")
-	v.SetDefault("live.frontend_model", "qwen-audio-4.0-realtime-preview")
-	v.SetDefault("live.voice", "yunshu")
-	v.SetDefault("agent.base_url", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-	v.SetDefault("agent.model", "qwen-plus")
 	v.SetDefault("store.driver", "memory")
 	v.SetDefault("store.postgres_dsn", "postgres://postgres:root@127.0.0.1:5432/yunyez?sslmode=disable")
 	v.SetDefault("obs.log_level", "info")

@@ -159,3 +159,17 @@ func (m *Manager) Active() int {
 	defer m.mu.Unlock()
 	return len(m.sessions)
 }
+
+// EngineName 返回当前运行时配置下将使用的引擎名，用于 Ready 事件展示。
+//
+// 只构造引擎、不建连；真正建连在 Open 里。
+func (m *Manager) EngineName() string {
+	if m.provider == nil {
+		return ""
+	}
+	_, name, err := m.provider.Engine()
+	if err != nil {
+		return ""
+	}
+	return name
+}

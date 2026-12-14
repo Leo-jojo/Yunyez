@@ -31,8 +31,8 @@ make build
 
 优先级：数据库 > 引导配置兜底。详见 [ADR-010](adr/ADR-010-runtime-config.md)。
 
-> `store.driver=memory` 时没有外部写入者，运行时配置不可用（进程内），此时完全依赖引导配置。
-> 热更新只在 `store.driver=postgres` 下成立。
+> `store.driver=memory` 时没有外部写入者，运行时配置不可用（进程内）：此时只有 fake 引擎、后台 agent 不可用。
+> 模型/密钥等运行时配置只在 `store.driver=postgres` 且主密钥就绪时生效。
 
 ### 写入运行时配置（推荐方式）
 
@@ -58,30 +58,22 @@ export YUNYEZ_STORE_POSTGRES_DSN='postgres://...'
 
 主密钥一旦丢失，库里的渠道配置无法解密（只能重写）。请与备份策略一起保管。
 
-## 切换到真实引擎 / 存储（引导配置）
+## 切换到真实引擎 / 存储
 
-以下仅是**兜底**方式：适合本地临时调试，不适合日常运营（改一次要重启）。
+真实前台语音模型与后台 LLM **只能**通过运行时配置启用（没有 YAML/环境变量入口）：
+
+1. 用 Postgres 启动，并设置主密钥 `YUNYEZ_SECRETS_MASTER_KEY`；
+2. 用 `ctl set-live` / `ctl set-agent` 写入渠道（见上文）；
+3. harness 在轮询间隔内热加载；`live` 渠道启用后下一场会话使用 qwenlive，否则回退 fake。
+
+存储仍是引导配置（改完重启）：
 
 ```bash
-# 真实前台语音模型（需要业务空间额度）
-export YUNYEZ_SESSION_ENGINE=qwenlive
-export YUNYEZ_LIVE_WORKSPACE_ID=<业务空间ID>
-export YUNYEZ_LIVE_REGION=cn-beijing
-export YUNYEZ_LIVE_API_KEY=<API Key>
-export YUNYEZ_LIVE_FRONTEND_MODEL=qwen-audio-4.0-realtime-preview
-export YUNYEZ_LIVE_VOICE=yunshu
-
-# 后台 agent（委派与工具；不配则委派保持 pending）
-export YUNYEZ_AGENT_API_KEY=<DashScope Key>
-export YUNYEZ_AGENT_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-export YUNYEZ_AGENT_MODEL=qwen-plus
-
-# Postgres（不配则 memory）
 export YUNYEZ_STORE_DRIVER=postgres
 export YUNYEZ_STORE_POSTGRES_DSN='postgres://user:pass@host:5432/yunyez?sslmode=require'
 ```
 
-> 密钥只放环境变量或本地 `configs/harness.local.yaml`（已 gitignore）。
+> 模型名、API Key、业务空间、音色、提示词一律不进 YAML/环境变量；引导层只放基础设施参数与主密钥。
 
 ## 录制与回放
 
@@ -118,7 +110,7 @@ YUNYEZ_TEST_POSTGRES_DSN='<dsn>' go test ./internal/store/postgres/... -v   # �
 | `qwenlive: 等待 session.updated 超时` | WorkspaceId/地域/Key 是否同域；网络能否访问 `*.maas.aliyuncs.com` |
 | `UNAUTHENTICATED` | 设备 `--token` 与 `server.device_token` 是否一致 |
 | `AlreadyExists` | 同一 `session_id` 还在活跃；换 session-id 或等旧会话回收 |
-| 委派一直 pending | 是否配置 `YUNYEZ_AGENT_API_KEY`；看日志 `agent 未配置` |
+| 委派一直 pending | 是否用 `ctl set-agent` 配了后台渠道；看日志 `agent 未配置` |
 | 工具超时 | 设备是否处理了 `ToolCall`；看 simdevice 的 `[tool_call]` 输出 |
 
 ## 时延观测

@@ -62,10 +62,7 @@ func run() error {
 	}
 	defer closeStore()
 
-	eng, err := openEngine(cfg)
-	if err != nil {
-		return err
-	}
+	eng := openEngine()
 
 	resolver, err := buildResolver(cfg, st, logger)
 	if err != nil {
@@ -89,7 +86,6 @@ func run() error {
 	provider := &liveProvider{
 		resolver: resolver,
 		fakeEng:  eng,
-		fixed:    cfg.Session.Engine,
 		log:      logger,
 	}
 
@@ -104,7 +100,6 @@ func run() error {
 	srv := grpc.NewServer()
 	pb.RegisterConversationServiceServer(srv, gateway.NewServer(gateway.Config{
 		DeviceToken: cfg.Server.DeviceToken,
-		EngineName:  cfg.Session.Engine,
 	}, mgr, logger))
 
 	lis, err := net.Listen("tcp", cfg.Server.GRPCAddr)
@@ -118,7 +113,6 @@ func run() error {
 	snap := resolver.Current()
 	logger.Info("harness 启动",
 		zap.String("addr", cfg.Server.GRPCAddr),
-		zap.String("engine", cfg.Session.Engine),
 		zap.String("store", cfg.Store.Driver),
 		zap.Bool("recording", recorder != nil),
 		zap.Bool("runtime_config", resolver.Enabled()),
@@ -172,15 +166,10 @@ func openStore(ctx context.Context, cfg *config.Config) (store.Store, func(), er
 	}
 }
 
-func openEngine(cfg *config.Config) (engine.Engine, error) {
-	switch cfg.Session.Engine {
-	case "fake":
-		return fake.New(), nil
-	case "qwenlive":
-		// 真实引擎由 liveProvider 按运行时配置在每次会话开始时构造；
-		// 这里返回 fake 仅供 provider 兜底，不参与实际建连。
-		return fake.New(), nil
-	default:
-		return nil, fmt.Errorf("未知 session.engine %q", cfg.Session.Engine)
-	}
+// openEngine 返回前台引擎的兜底实现。
+//
+// 真实引擎由 liveProvider 按运行时配置在每场会话开始时构造；live 渠道未启用时
+// 回退到这个 fake 引擎。
+func openEngine() engine.Engine {
+	return fake.New()
 }

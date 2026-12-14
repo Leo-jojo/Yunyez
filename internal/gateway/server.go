@@ -71,11 +71,15 @@ func (s *Server) Talk(stream pb.ConversationService_TalkServer) error {
 	}
 	out := &pb.AudioSpec{SampleRate: 24000, Channels: 1, BitDepth: 16}
 
-	// Ready 必须先于任何状态事件。
+	// Ready 必须先于任何状态事件；引擎名取自当前运行时配置（可能回退 fake）。
+	engineName := s.cfg.EngineName
+	if engineName == "" {
+		engineName = s.mgr.EngineName()
+	}
 	tr.push(&pb.ServerEvent{Body: &pb.ServerEvent_Ready{Ready: &pb.SessionReady{
 		SessionId:   start.GetSessionId(),
 		OutputAudio: out,
-		Engine:      s.cfg.EngineName,
+		Engine:      engineName,
 	}}})
 
 	rt, err := s.mgr.Open(stream.Context(), session.Config{

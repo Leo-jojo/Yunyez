@@ -1,6 +1,11 @@
-# Yunyez harness 配置（新架构）
-# 环境变量覆盖：YUNYEZ_<SECTION>_<KEY>，例如 YUNYEZ_LIVE_API_KEY
-# 密钥不要写进仓库，用环境变量或本地 configs/harness.local.yaml（已 gitignore）
+# Yunyez harness 引导配置（只放长期不变的基础设施参数）
+#
+# 规则：模型名、API Key、业务空间、音色、提示词等一切"跟模型有关"的配置
+# 都不在这里，而是由 `cmd/ctl` 加密写入数据库 runtime_settings，harness 轮询热加载。
+# 见 ADR-010 与 docs/runbook.md。
+#
+# 环境变量覆盖：YUNYEZ_<SECTION>_<KEY>，例如 YUNYEZ_SERVER_GRPC_ADDR
+# 密钥不要写进仓库。
 
 app:
   name: yunyez
@@ -11,35 +16,16 @@ server:
   device_token: "dev-token"   # M1 静态令牌；生产换成按设备签发
 
 session:
-  engine: fake            # fake | qwenlive
   idle_timeout: 180s      # 无音频且无委派，超时关闭供应商会话
   backend_timeout: 10s    # 单次委派的后台执行上限
 
-# 注意：以下 live / agent 段是【兜底配置】，只在数据库不可用或尚未初始化时生效。
-# 正常运行时应通过 `ctl set-live / set-agent` 写入数据库（加密存储、热更新）。
+# 运行时配置的引导参数：主密钥用于解密数据库里的渠道配置，只能来自环境/文件。
 secrets:
   master_key: ""          # 建议用 YUNYEZ_SECRETS_MASTER_KEY；base64(32B) 或 64 位 hex
   refresh_interval: 5s    # 运行时配置轮询间隔
 
-live:
-  workspace_id: ""        # 业务空间 ID（兜底）
-  region: "cn-beijing"
-  endpoint: ""            # 私有网关；留空则用官方端点
-  api_key: ""             # 建议用 YUNYEZ_LIVE_API_KEY
-  frontend_model: "qwen-audio-4.0-realtime-preview"
-  voice: "yunshu"
-  instructions: |
-    你是一位随身旅伴，正在陪用户走路。
-    用自然、简短的中文口语回应。需要查资料、执行操作或做多步判断时，把任务交给后台，并先用一句话告诉用户你在处理。
-    收到结果后，用一句话播报结论，不要复述全文，不要使用 Markdown。
-
-agent:
-  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  api_key: ""             # 建议用 YUNYEZ_AGENT_API_KEY
-  model: "qwen-plus"
-
 store:
-  driver: memory            # memory | postgres
+  driver: memory          # memory | postgres
   postgres_dsn: "postgres://postgres:root@127.0.0.1:5432/yunyez?sslmode=disable"
 
 obs:

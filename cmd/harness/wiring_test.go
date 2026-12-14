@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"sync"
 	"testing"
 
 	"go.uber.org/zap"
 
-	"yunyez/internal/config"
 	"yunyez/internal/engine/fake"
 	"yunyez/internal/settings"
 	"yunyez/internal/store/memstore"
@@ -87,12 +87,16 @@ func TestProviderSwitchesEngineOnConfigChange(t *testing.T) {
 	}
 }
 
-func TestProviderFixedFakeWins(t *testing.T) {
-	resolver, _ := newTestResolver(t)
-	p := &liveProvider{resolver: resolver, fakeEng: fake.New(), fixed: "fake", log: zap.NewNop()}
-
-	if _, name, err := p.Engine(); err != nil || name != "fake" {
-		t.Fatalf("fixed=fake 应始终返回 fake，实际 name=%q err=%v", name, err)
+func TestBootstrapSnapshotDefaultsToDisabledChannels(t *testing.T) {
+	snap := bootstrapToSnapshot()
+	if snap.Live.Enabled {
+		t.Error("兜底快照的 live 渠道应禁用（模型配置只来自数据库）")
+	}
+	if snap.Agent.Enabled {
+		t.Error("兜底快照的 agent 渠道应禁用（模型配置只来自数据库）")
+	}
+	if !snap.Tools.MarkMoment || !snap.Tools.StopCapture || !snap.Tools.TripStatus {
+		t.Error("兜底快照应默认启用三个工具")
 	}
 }
 
@@ -150,12 +154,41 @@ func TestAgentClientFactoryFollowsConfig(t *testing.T) {
 }
 
 func TestBootstrapSnapshotMarksDisabledWithoutKey(t *testing.T) {
-	cfg := &config.Config{}
-	snap := bootstrapToSnapshot(cfg)
+	snap := bootstrapToSnapshot()
 	if snap.Live.Enabled {
-		t.Error("没有 API Key 时 live 不应启用")
+		t.Error("没有运行时配置时 live 不应启用")
 	}
 	if snap.Agent.Enabled {
-		t.Error("没有 API Key 时 agent 不应启用")
+		t.Error("没有运行时配置时 agent 不应启用")
 	}
+}
+
+// 回归：工厂会被多场并发委派调用，缓存读写必须无数据竞争（-race 下验证）。
+func TestAgentClientFactoryConcurrent(t *testing.T) {
+	resolver, _ := newTestResolver(t)
+	ctx := context.Background()
+	if _, err := resolver.Put(ctx, settings.SectionAgent, settings.Channel{}, settings.Channel{
+		BaseURL: "https://example.invalid/v1",
+		APIKey:  "k",
+		Model:   "m",
+		Enabled: true,
+	}, settings.Tools{}); err != nil {
+		t.Fatalf("Put agent: %v", err)
+	}
+	if err := resolver.Reload(ctx); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+
+	factory := agentClientFactory(resolver)
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := factory(); err != nil {
+				t.Errorf("factory: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
 }

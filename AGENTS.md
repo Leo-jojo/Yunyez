@@ -65,7 +65,8 @@ Yunyez 是一台"旅途同伴"设备的服务端：用户边走边和它说话�
 | `internal/tool` | 工具注册、内置工具（mark_moment/stop_capture/get_trip_status） | 拼 prompt、决定调用时机 |
 | `internal/trip` | 领域类型与不变量 | 任何 IO |
 | `internal/store` | repo 接口、memstore、Postgres + 内嵌迁移 | 业务规则 |
-| `internal/settings` | 运行时配置：加密、快照、热更新、兜底 | 决定业务行为 |
+| `internal/config` | 引导配置加载（仅基础设施，不含模型/密钥） | 运行时配置、业务行为 |
+| `internal/settings` | 运行时配置：加密、快照、热更新 | 决定业务行为 |
 | `internal/obs` | 日志、PCM 录制 | 参与决策 |
 
 依赖方向：`cmd → gateway/session/engine/agent/tool/store/settings`；`session → engine/agent/tool/store`；`gateway → engine`（只用 `Provider` 接口）；`trip` 不依赖任何包。**任何包不得有包级可变全局状态**，依赖在 `cmd` 构造并注入。
@@ -92,12 +93,12 @@ YUNYEZ_TEST_POSTGRES_DSN='<dsn>' go test ./internal/store/postgres/... -v
 | 引导 | 监听地址、日志、store 驱动/DSN、设备令牌、**主密钥** | `configs/harness.yaml` + `YUNYEZ_*` 环境变量 | 改文件 + 重启 |
 | 运行时 | 渠道 `base_url`/`workspace_id`/`region`/`api_key`/`model`/`voice`/`instructions`、工具开关 | 数据库 `runtime_settings`（加密） | `cmd/ctl` 写入，harness 轮询热加载 |
 
-优先级：**数据库 > 引导兜底**。
+优先级：**数据库 > 禁用**。模型渠道没有 YAML 兜底：数据库不可用或该段未配置时，前台回退 `fake`、后台 agent 不可用。
 
 硬规则：
 
 - 新增渠道/模型/密钥类配置，**一律走 `internal/settings` + `runtime_settings`**，不要再往 YAML 加。
-- 只有"连上数据库之前就必须知道"或"数据库挂了还得能用"的值，才允许进 YAML。
+- YAML 只允许放"连上数据库之前就必须知道"或"数据库挂了还得能跑"的值；**模型/密钥不在此列**。
 - 密钥加密入库（AES-256-GCM，AAD 绑定 section），主密钥来自 `YUNYEZ_SECRETS_MASTER_KEY`，**绝不入库、绝不写日志**。
 - 运行时配置的生效粒度是**会话**：`engine.Provider` 在 `Open` 时取快照，不得在会话中途切换渠道。
 - 写入入口只有 `cmd/ctl`，禁止手写 SQL 塞明文。
